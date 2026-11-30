@@ -36,19 +36,26 @@ export function jalCal(jy) {
 }
 
 export function g2d(gy, gm, gd) {
-  let d = idiv((gy + idiv(gm - 8, 6) + 100100) * 1461, 4) + idiv(153 * imod(gm + 9, 12) + 2, 5) + gd - 34840408;
-  d = d - idiv(idiv(gy + idiv(gm - 8, 6) + 100100, 100) * 3, 4) + 752;
-  return d;
+  // شماره روز میلادی بر مبنای ثابت ۳۲۰۴۴ (هم‌خوان با d2g)
+  const a = idiv(14 - gm, 12);
+  const y = gy + 4800 - a;
+  const m = gm + 12 * a - 3;
+  return gd + idiv(153 * m + 2, 5) + 365 * y + idiv(y, 4) - idiv(y, 100) + idiv(y, 400) - 32045;
 }
 
 export function d2g(jdn) {
-  let j = 4 * jdn + 139361631;
-  j += idiv(idiv(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 1908878;
-  const i = idiv(imod(j, 1461), 4) * 5 + 308;
-  const gd = idiv(imod(i, 153), 5) + 1;
-  const gm = imod(idiv(i, 153), 12) + 1;
-  const gy = idiv(j, 1461) - 100100 + idiv(8 - gm, 6);
-  return { gy, gm, gd };
+  // تبدیل شماره روز (که g2d می‌سازد) به تاریخ میلادی — همان مبنای g2d
+  const a = jdn + 32044;
+  const b = idiv(4 * a + 3, 146097);
+  const c = a - idiv(146097 * b, 4);
+  const d = idiv(4 * c + 3, 1461);
+  const e = c - idiv(1461 * d, 4);
+  const m = idiv(5 * e + 2, 153);
+  return {
+    gy: 100 * b + d - 4800 + idiv(m, 10),
+    gm: m + 3 - 12 * idiv(m, 10),
+    gd: e - idiv(153 * m + 2, 5) + 1,
+  };
 }
 
 export function j2d(jy, jm, jd) {
@@ -82,6 +89,21 @@ export function jdnFromIso(iso) {
   return g2d(y, m, d);
 }
 
+export function isValidIso(iso) {
+  const s = String(iso || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  if (y < 1900 || y > 2100) return false;
+  if (m < 1 || m > 12) return false;
+  if (d < 1 || d > 31) return false;
+  try {
+    const j = d2j(g2d(y, m, d));
+    return j.jm >= 1 && j.jm <= 12 && j.jd >= 1 && j.jd <= 31;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function isoFromJdn(jdn) {
   const { gy, gm, gd } = d2g(jdn);
   return `${pad(gy, 4)}-${pad(gm)}-${pad(gd)}`;
@@ -92,8 +114,11 @@ export function isoOf(date) {
 }
 
 export const todayIso = () => isoOf(new Date());
-export const addDays = (iso, n) => isoFromJdn(jdnFromIso(iso) + n);
-export const jalaliOf = (iso) => d2j(jdnFromIso(iso));
+export const addDays = (iso, n) => isoFromJdn(jdnFromIso(isValidIso(iso) ? iso : todayIso()) + n);
+export const jalaliOf = (iso) => {
+  const safe = isValidIso(iso) ? iso : todayIso();
+  return d2j(jdnFromIso(safe));
+};
 export const dayOfWeek = (iso) => imod(jdnFromIso(iso) + 2, 7); // ۰ = شنبه
 export const dayDiff = (a, b) => jdnFromIso(a) - jdnFromIso(b);
 

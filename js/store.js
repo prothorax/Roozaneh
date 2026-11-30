@@ -1,6 +1,6 @@
 /* وضعیت برنامه، ذخیره‌سازی و عملیات پایه */
 import { uid } from './util.js';
-import { todayIso, addDays, addJalaliMonths, weekStartIso, isoOf } from './jalali.js';
+import { todayIso, addDays, addJalaliMonths, weekStartIso, isoOf, isValidIso } from './jalali.js';
 
 const KEY = 'roozaneh.state.v1';
 
@@ -161,7 +161,7 @@ function normalize(input) {
     tags: Array.isArray(t.tags) ? t.tags : [],
     subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
     repeat: REPEATS.some((x) => x.key === t.repeat) ? t.repeat : 'none',
-    due: t.due || '',
+    due: isValidIso(t.due) ? t.due : '',
     estimate: Number(t.estimate) || 0,
     createdAt: t.createdAt || Date.now(),
     doneAt: t.doneAt || null,
@@ -191,7 +191,7 @@ function normalize(input) {
     note: String(g.note || ''),
     target: Math.max(1, Number(g.target) || 1),
     progress: Math.max(0, Number(g.progress) || 0),
-    deadline: g.deadline || '',
+    deadline: isValidIso(g.deadline) ? g.deadline : '',
     createdAt: g.createdAt || Date.now(),
   }));
   s.projects = s.projects.map((p) => ({

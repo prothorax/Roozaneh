@@ -59,6 +59,31 @@ export function icon(name, size = 18, cls = '') {
   return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
+/* ---------------- تم ---------------- */
+
+export function applyTheme(settings) {
+  const st = settings || {};
+  const wants = st.theme || 'dark';
+  const light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+  const resolved = wants === 'system' ? (light ? 'light' : 'dark') : wants;
+  const root = document.documentElement;
+  root.dataset.theme = resolved;
+  root.dataset.accent = st.accent || 'mint';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f6fb' : '#0e1015');
+  // همگام‌سازی رنگ نوار وضعیت مرورگر با پس‌زمینه واقعی
+  document.body.style.backgroundColor = resolved === 'light' ? '#f4f6fb' : '#0e1015';
+  // نوار کنار لایهٔ جداگانه‌ای در برخی مرورگرها دارد و رنگ تازه را نمی‌گیرد؛
+  // یک بار بازسازی اجباری رنگ آن را همگام می‌کند.
+  const side = document.getElementById('sidebar');
+  if (side) {
+    const prev = side.style.visibility;
+    side.style.visibility = 'hidden';
+    void side.offsetHeight;
+    side.style.visibility = prev;
+  }
+}
+
 /* ---------------- توست ---------------- */
 
 export function toast(message, type = 'success', ms = 2600) {

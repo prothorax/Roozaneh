@@ -1,6 +1,6 @@
 /* تنظیمات و مدیریت داده */
 import { esc, toFa } from '../util.js';
-import { icon, confirmDialog, toast, progress } from '../ui.js';
+import { icon, confirmDialog, toast, progress, applyTheme } from '../ui.js';
 import { getState, updateSettings, exportJSON, importJSON, resetAll, clearAll } from '../store.js';
 import { openProjectModal } from '../forms.js';
 
@@ -199,8 +199,14 @@ export const settings = {
   },
 
   actions: {
-    'set:theme': ({ theme }) => updateSettings({ theme }),
-    'set:accent': ({ accent }) => updateSettings({ accent }),
+    'set:theme': ({ theme }) => {
+      applyTheme({ ...getState().settings, theme });
+      updateSettings({ theme });
+    },
+    'set:accent': ({ accent }) => {
+      applyTheme({ ...getState().settings, accent });
+      updateSettings({ accent });
+    },
     'set:addProject': () => openProjectModal(),
     'set:editProject': ({ id }) => {
       const p = getState().projects.find((x) => x.id === id);

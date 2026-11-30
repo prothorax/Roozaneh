@@ -1,6 +1,6 @@
 /* نقطه شروع برنامه: مسیریابی، پوسته و رویدادهای عمومی */
 import { esc, toFa, pct } from './util.js';
-import { icon, closeModal, progress, toast } from './ui.js';
+import { icon, closeModal, progress, toast, applyTheme } from './ui.js';
 import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
 import { getState, subscribe, updateSettings } from './store.js';
 import { openTaskModal, openSearch } from './forms.js';
@@ -27,8 +27,11 @@ VIEWS.forEach((v) => Object.assign(actions, v.actions || {}));
 
 actions['app:newtask'] = () => openTaskModal();
 actions['app:search'] = () => openSearch();
+actions['app:reset'] = () => { location.hash = '#/settings'; };
 actions['app:theme'] = () => {
-  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  const next = current === 'light' ? 'dark' : 'light';
+  applyTheme({ ...getState().settings, theme: next });
   updateSettings({ theme: next });
 };
 
@@ -37,14 +40,16 @@ function currentId() {
   return byId[raw] ? raw : 'dashboard';
 }
 
-function applyTheme(s) {
-  const wants = s.settings.theme || 'dark';
-  const light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-  const resolved = wants === 'system' ? (light ? 'light' : 'dark') : wants;
-  document.documentElement.dataset.theme = resolved;
-  document.documentElement.dataset.accent = s.settings.accent || 'mint';
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f6fb' : '#0e1015');
+function errorCard(err) {
+  return `<section class="card"><div class="empty">
+    <div class="empty-icon">${icon('alert', 22)}</div>
+    <strong>نمایش این بخش ممکن نشد</strong>
+    <span class="small">${esc((err && err.message) || 'خطای نامشخص')}</span>
+    <div class="row" style="gap:8px;margin-top:6px">
+      <a class="btn ghost sm" href="#/tasks">رفتن به کارها</a>
+      <button class="btn ghost sm" data-act="app:reset">تنظیمات و داده‌ها</button>
+    </div>
+  </div></section>`;
 }
 
 function renderSidebar(s, activeId) {
@@ -63,7 +68,8 @@ function renderSidebar(s, activeId) {
     <nav class="nav" aria-label="بخش‌ها">
       ${VIEWS.map((v) => {
         let badge = '';
-        if (v.id === 'tasks' && open.length) badge = `<span class="nav-badge ${late.length ? 'hot' : ''}">${toFa(open.length)}</span>`;
+        if (v.id === 'tasks' && late.length) badge = `<span class="nav-badge hot">${toFa(late.length)}</span>`;
+        else if (v.id === 'tasks' && open.length) badge = `<span class="nav-badge">${toFa(open.length)}</span>`;
         if (v.id === 'notes' && s.notes.filter((n) => n.pinned).length) badge = `<span class="nav-badge">${toFa(s.notes.filter((n) => n.pinned).length)}</span>`;
         return `<a class="nav-item ${v.id === activeId ? 'active' : ''}" href="#/${v.id}">
           <span class="nav-icon">${icon(v.icon, 19)}</span>
@@ -116,7 +122,14 @@ function render() {
     if (keepId && typeof activeEl.selectionStart === 'number') selStart = activeEl.selectionStart;
   } catch (e) { selStart = null; }
 
-  viewEl.innerHTML = view.render(s);
+  let html = '';
+  try {
+    html = view.render(s);
+  } catch (err) {
+    console.error('render failed', view.id, err);
+    html = errorCard(err);
+  }
+  viewEl.innerHTML = html;
   if (typeof view.mount === 'function') {
     try { view.mount(viewEl, s); } catch (e) { console.error('mount failed', e); }
   }

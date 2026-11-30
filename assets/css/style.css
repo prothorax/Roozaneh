@@ -376,7 +376,7 @@ svg { display: block; }
 .prio-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 8px; flex: 0 0 8px; }
 
 .task-group { display: flex; flex-direction: column; gap: 7px; }
-.group-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--muted); padding: 4px 2px; }
+.group-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--muted); padding: 2px 2px 0; }
 .group-head .count { color: var(--faint); font-weight: 500; }
 
 .empty {
@@ -973,7 +973,7 @@ body.modal-open { overflow: hidden; }
 
 .filters select { width: auto; flex: 0 0 auto; max-width: 46vw; }
 
-.task-group + .task-group { margin-top: 10px; }
+.task-group + .task-group { margin-top: 4px; }
 
 .stat-value small { font-size: 11px; font-weight: 500; }
 
