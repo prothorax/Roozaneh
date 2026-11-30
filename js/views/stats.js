@@ -6,7 +6,8 @@ import { todayIso, lastNDays, jalaliOf, faDate, dayOfWeek, WEEKDAYS_SHORT } from
 import { PRIORITIES, completedOn, habitStreak, sessionsOn } from '../store.js';
 
 function fa1(n) {
-  return toFa(String(n)).replace('.', '٫');
+  const rounded = Math.round(Number(n) * 10) / 10;
+  return toFa(String(rounded)).replace('.', '٫');
 }
 
 export const stats = {
