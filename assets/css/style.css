@@ -154,7 +154,7 @@ svg { display: block; }
 }
 .nav-badge.hot { background: color-mix(in srgb, var(--danger) 22%, transparent); color: var(--danger); }
 
-/* دکمه «بیشتر» فقط در نمای موبایل دیده می‌شود */
+/* دکمه «بیشتر» فقط در نمای موبایل دیده می‌شود (در قاعده موبایل با دقت بالاتر باز می‌شود) */
 .nav-more { display: none; }
 
 .palette-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
@@ -916,7 +916,7 @@ body.modal-open { overflow: hidden; }
   }
   .nav::-webkit-scrollbar { display: none; }
   .nav-item.extra { display: none; }
-  .nav-more { display: flex; }
+  .nav .nav-more { display: flex; }
   .nav-item {
     flex-direction: column; gap: 3px;
     padding: 7px 4px; border-radius: 11px;
