@@ -2,7 +2,8 @@
 import { esc, toFa, pct } from './util.js';
 import { icon, closeModal, progress, toast, applyTheme, openModal } from './ui.js';
 import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
-import { getState, subscribe, updateSettings } from './store.js';
+import { getState, subscribe, updateSettings, connectAccount, disconnectAccount } from './store.js';
+import { apiRequest, getSession, signOut, mountAuthScreen } from './auth.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -14,13 +15,23 @@ import { notes } from './views/notes.js';
 import { goals } from './views/goals.js';
 import { stats } from './views/stats.js';
 import { settings } from './views/settings.js';
+import { admin } from './views/admin.js';
 
-const VIEWS = [dashboard, tasks, board, calendar, habits, focus, notes, goals, stats, settings];
+const BASE_VIEWS = [dashboard, tasks, board, calendar, habits, focus, notes, goals, stats, settings];
+const VIEWS = [...BASE_VIEWS, admin];
 const byId = VIEWS.reduce((acc, v) => { acc[v.id] = v; return acc; }, {});
 
 const sidebarEl = document.getElementById('sidebar');
 const topbarEl = document.getElementById('topbar');
 const viewEl = document.getElementById('view');
+const appRoot = document.getElementById('app');
+const authRoot = document.getElementById('auth-root');
+const announcementEl = document.getElementById('announcement');
+
+let appConfig = { configured: false, appName: 'روزانه', registrationEnabled: true, announcement: '' };
+let accountProfile = null;
+let appReady = false;
+let authController = null;
 
 const actions = {};
 VIEWS.forEach((v) => Object.assign(actions, v.actions || {}));
@@ -28,11 +39,16 @@ VIEWS.forEach((v) => Object.assign(actions, v.actions || {}));
 actions['app:newtask'] = () => openTaskModal();
 actions['app:search'] = () => openSearch();
 actions['app:reset'] = () => { location.hash = '#/settings'; };
+actions['app:signout'] = async () => {
+  await signOut();
+  showAuthScreen('از حساب خارج شدید.');
+};
 actions['app:navMore'] = () => {
+  const visibleViews = availableViews();
   openModal({
     title: 'همه بخش‌ها',
     body: `<div class="palette-list">
-      ${VIEWS.map((v) => `<div class="palette-item ${v.id === currentId() ? 'on' : ''}" data-goto="${v.id}">
+      ${visibleViews.map((v) => `<div class="palette-item ${v.id === currentId() ? 'on' : ''}" data-goto="${v.id}">
         ${icon(v.icon, 17)}
         <span class="grow">${esc(v.title)}</span>
         ${v.id === currentId() ? '<span class="palette-kind">فعلی</span>' : ''}
@@ -83,7 +99,7 @@ actions['app:install'] = async () => {
     : 'از منوی مرورگر گزینهٔ «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.';
   openModal({
     title: 'نصب روزانه',
-    body: `<p class="confirm-text">${instructions}</p><p class="small muted">پس از نصب، برنامه از صفحهٔ اصلی دستگاه باز می‌شود و بخش‌های ذخیره‌شده را آفلاین هم نمایش می‌دهد.</p>`,
+    body: `<p class="confirm-text">${instructions}</p><p class="small muted">برای ورود به حساب و همگام‌سازی داده‌ها به اتصال اینترنت نیاز است.</p>`,
     footer: '<span class="grow"></span><button class="btn primary" data-close type="button">متوجه شدم</button>',
   });
 };
@@ -95,9 +111,13 @@ actions['app:theme'] = () => {
   updateSettings({ theme: next });
 };
 
+function availableViews() {
+  return accountProfile && accountProfile.role === 'admin' ? VIEWS : BASE_VIEWS;
+}
+
 function currentId() {
   const raw = String(location.hash || '').replace(/^#\/?/, '').split('?')[0];
-  return byId[raw] ? raw : 'dashboard';
+  return availableViews().some((view) => view.id === raw) ? raw : 'dashboard';
 }
 
 function errorCard(err) {
@@ -125,10 +145,10 @@ function renderSidebar(s, activeId) {
   sidebarEl.innerHTML = `
     <div class="brand">
       <div class="brand-mark">${icon('rocket', 22)}</div>
-      <div class="brand-text"><strong>روزانه</strong><span>دستیار کارهای روزمره</span></div>
+      <div class="brand-text"><strong>${esc(appConfig.appName || 'روزانه')}</strong><span>دستیار کارهای روزمره</span></div>
     </div>
     <nav class="nav" aria-label="بخش‌ها">
-      ${VIEWS.map((v) => {
+      ${availableViews().map((v) => {
         let badge = '';
         if (v.id === 'tasks' && late.length) badge = `<span class="nav-badge hot">${toFa(late.length)}</span>`;
         else if (v.id === 'tasks' && open.length) badge = `<span class="nav-badge">${toFa(open.length)}</span>`;
@@ -174,13 +194,17 @@ function renderTopbar(s, view) {
 }
 
 function render() {
+  if (!appReady || !accountProfile) return;
   const s = getState();
   applyTheme(s.settings);
   const id = currentId();
   const view = byId[id];
+  const context = { profile: accountProfile, config: appConfig };
 
   renderSidebar(s, id);
   renderTopbar(s, view);
+  announcementEl.hidden = !String(appConfig.announcement || '').trim();
+  announcementEl.textContent = appConfig.announcement || '';
 
   const activeEl = document.activeElement;
   const keepId = activeEl && viewEl.contains(activeEl) && activeEl.id ? activeEl.id : null;
@@ -191,14 +215,14 @@ function render() {
 
   let html = '';
   try {
-    html = view.render(s);
+    html = view.render(s, context);
   } catch (err) {
     console.error('render failed', view.id, err);
     html = errorCard(err);
   }
   viewEl.innerHTML = html;
   if (typeof view.mount === 'function') {
-    try { view.mount(viewEl, s); } catch (e) { console.error('mount failed', e); }
+    try { view.mount(viewEl, s, context); } catch (e) { console.error('mount failed', e); }
   }
 
   if (keepId) {
@@ -280,5 +304,85 @@ if (window.matchMedia) {
   else if (mq.addListener) mq.addListener(onChange);
 }
 
+window.addEventListener('roozaneh:profile-updated', (event) => {
+  if (!accountProfile || !event.detail) return;
+  accountProfile = { ...accountProfile, ...event.detail };
+  render();
+});
+
+window.addEventListener('roozaneh:config-updated', (event) => {
+  if (!event.detail) return;
+  appConfig = { ...appConfig, ...event.detail, configured: true };
+  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  render();
+});
+
+window.addEventListener('roozaneh:sync-error', (event) => {
+  toast(event.detail || 'همگام‌سازی داده‌ها انجام نشد؛ اتصال اینترنت را بررسی کنید.', 'error', 5000);
+});
+
+async function onAuthenticated(profile) {
+  if (!profile || !profile.id) throw new Error('پروفایل حساب پیدا نشد.');
+  accountProfile = profile;
+  try {
+    await connectAccount(profile.id, {
+      load: () => apiRequest('/api/state'),
+      save: (state) => apiRequest('/api/state', { method: 'PUT', body: { state } }),
+    });
+  } catch (error) {
+    accountProfile = null;
+    disconnectAccount();
+    throw error;
+  }
+  appReady = true;
+  authRoot.hidden = true;
+  appRoot.hidden = false;
+  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  render();
+}
+
+function showAuthScreen(message = '') {
+  appReady = false;
+  accountProfile = null;
+  disconnectAccount();
+  appRoot.hidden = true;
+  authRoot.hidden = false;
+  authController = mountAuthScreen(authRoot, {
+    config: appConfig,
+    onAuthenticated,
+    onSignedOut: () => showAuthScreen(),
+  });
+  if (message) authController.showMessage(message, 'success');
+}
+
+async function startApp() {
+  appRoot.hidden = true;
+  authRoot.hidden = false;
+  try {
+    appConfig = await apiRequest('/api/config', { auth: false });
+  } catch (error) {
+    appConfig = {
+      configured: false,
+      appName: 'روزانه',
+      registrationEnabled: false,
+      announcement: '',
+      error: error.message || 'ارتباط با سرور برقرار نشد.',
+    };
+  }
+  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  authController = mountAuthScreen(authRoot, {
+    config: appConfig,
+    onAuthenticated,
+    onSignedOut: () => showAuthScreen(),
+  });
+  if (getSession()) {
+    try {
+      await authController.completeLogin();
+    } catch (error) {
+      if (authController) authController.showMessage(error.message, 'error');
+    }
+  }
+}
+
 subscribe(scheduleRender);
-render();
+startApp();

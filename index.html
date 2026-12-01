@@ -18,10 +18,12 @@
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
 </head>
 <body>
-  <div class="app" id="app">
+  <div id="auth-root" hidden></div>
+  <div class="app" id="app" hidden>
     <aside class="sidebar" id="sidebar"></aside>
     <main class="main">
       <header class="topbar" id="topbar"></header>
+      <div id="announcement" class="app-announcement" role="status" hidden></div>
       <div class="view" id="view"></div>
     </main>
   </div>

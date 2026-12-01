@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roozaneh-shell-v3';
+const CACHE_NAME = 'roozaneh-shell-v4';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
@@ -8,6 +8,7 @@ const APP_SHELL = [
   './assets/css/style.css',
   './assets/fonts/Vazirmatn-Variable.woff2',
   './js/app.js',
+  './js/auth.js',
   './js/register-sw.js',
   './js/forms.js',
   './js/jalali.js',
@@ -15,6 +16,7 @@ const APP_SHELL = [
   './js/store.js',
   './js/ui.js',
   './js/util.js',
+  './js/views/admin.js',
   './js/views/board.js',
   './js/views/calendar.js',
   './js/views/dashboard.js',
@@ -52,6 +54,8 @@ self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(request.url);
   const scopeUrl = new URL(self.registration.scope);
   if (requestUrl.origin !== scopeUrl.origin || !requestUrl.pathname.startsWith(scopeUrl.pathname)) return;
+  const apiPrefix = new URL('./api/', scopeUrl).pathname;
+  if (requestUrl.pathname.startsWith(apiPrefix)) return;
 
   const cacheKey = request.mode === 'navigate'
     ? new URL('./index.html', scopeUrl).href

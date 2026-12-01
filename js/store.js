@@ -277,6 +277,13 @@ function normalize(input) {
   return s;
 }
 
+const LEGACY_MIGRATION_KEY = `${KEY}.legacy-owner`;
+let accountId = null;
+let remoteSync = null;
+let remoteReady = false;
+let accountGeneration = 0;
+let remoteTimer = null;
+
 let state = load();
 
 function load() {
@@ -306,15 +313,92 @@ export function emit() {
   });
 }
 
-export function save() {
+function accountStorageKey(id = accountId) {
+  return `${KEY}.account.${encodeURIComponent(id)}`;
+}
+
+function dispatchSyncEvent(name, detail = '') {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+function scheduleRemoteSync() {
+  if (!accountId || !remoteReady || !remoteSync || typeof remoteSync.save !== 'function') return;
+  if (remoteTimer) clearTimeout(remoteTimer);
+  const id = accountId;
+  const sync = remoteSync;
+  remoteTimer = setTimeout(() => {
+    remoteTimer = null;
+    if (accountId !== id || remoteSync !== sync) return;
+    const snapshot = JSON.parse(JSON.stringify(state));
+    Promise.resolve().then(() => sync.save(snapshot)).then(() => {
+      if (accountId === id && remoteSync === sync) dispatchSyncEvent('roozaneh:sync-status', 'saved');
+    }).catch((error) => {
+      if (accountId === id && remoteSync === sync) dispatchSyncEvent('roozaneh:sync-error', error && error.message || 'همگام‌سازی انجام نشد');
+    });
+  }, 650);
+}
+
+export async function connectAccount(id, sync) {
+  if (!id) throw new Error('شناسهٔ حساب معتبر نیست.');
+  const generation = ++accountGeneration;
+  if (remoteTimer) clearTimeout(remoteTimer);
+  accountId = String(id);
+  remoteSync = sync || null;
+  remoteReady = false;
+
+  const remote = remoteSync && typeof remoteSync.load === 'function' ? await remoteSync.load() : null;
+  if (generation !== accountGeneration) return false;
+
+  let nextState = null;
+  if (remote && remote.state) {
+    nextState = normalize(remote.state);
+  } else {
+    try {
+      const cached = localStorage.getItem(accountStorageKey());
+      if (cached) nextState = normalize(JSON.parse(cached));
+    } catch (e) { console.warn('بارگذاری نسخهٔ محلی حساب ناموفق بود', e); }
+  }
+
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-    return true;
+    if (!localStorage.getItem(LEGACY_MIGRATION_KEY)) {
+      const legacy = localStorage.getItem(KEY);
+      if (!nextState && legacy) nextState = normalize(JSON.parse(legacy));
+      localStorage.setItem(LEGACY_MIGRATION_KEY, String(id));
+      localStorage.removeItem(KEY);
+    }
+  } catch (e) { console.warn('انتقال داده‌های قدیمی ممکن نشد', e); }
+  if (!nextState) nextState = normalize(seed());
+
+  state = nextState;
+  save();
+  emit();
+  remoteReady = true;
+  if (!remote || !remote.state) scheduleRemoteSync();
+  return true;
+}
+
+export function disconnectAccount() {
+  accountGeneration += 1;
+  if (remoteTimer) clearTimeout(remoteTimer);
+  remoteTimer = null;
+  accountId = null;
+  remoteSync = null;
+  remoteReady = false;
+  state = normalize(emptyShape());
+  emit();
+}
+
+export function save() {
+  let saved = true;
+  try {
+    localStorage.setItem(accountId ? accountStorageKey() : KEY, JSON.stringify(state));
   } catch (e) {
+    saved = false;
     console.warn('ذخیره‌سازی ناموفق بود', e);
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('roozaneh:storage-error'));
-    return false;
   }
+  scheduleRemoteSync();
+  return saved;
 }
 
 export function mutate(fn) {

@@ -3,6 +3,7 @@ import { esc, toFa } from '../util.js';
 import { icon, confirmDialog, toast, progress, applyTheme } from '../ui.js';
 import { getState, updateSettings, exportJSON, importJSON, resetAll, clearAll, MAX_BACKUP_BYTES } from '../store.js';
 import { openProjectModal } from '../forms.js';
+import { apiRequest } from '../auth.js';
 
 const ACCENTS = [
   { key: 'mint', color: '#2dd4a7', label: 'نعنایی' },
@@ -54,9 +55,20 @@ export const settings = {
   title: 'تنظیمات',
   icon: 'settings',
 
-  render(s) {
+  render(s, context = {}) {
+    const profile = context.profile || null;
     const openCount = s.tasks.filter((t) => t.status !== 'done').length;
+    const accountHTML = profile ? `<section class="card">
+      <div class="card-head"><div class="card-title">${icon('settings', 16)} حساب کاربری</div><div class="card-actions">${profile.role === 'admin' ? '<span class="chip on">مدیر</span>' : ''}</div></div>
+      <div class="card-body">
+        <div class="set-row"><div class="set-label"><strong>ایمیل</strong><span>${esc(profile.email || '—')}</span></div><span class="chip ${profile.emailConfirmed ? 'good' : 'warn'}">${profile.emailConfirmed ? 'تأییدشده' : 'تأییدنشده'}</span></div>
+        <div class="set-row"><div class="set-label"><strong>موبایل</strong><span>${esc(profile.phone || '—')}</span></div><span class="chip ${profile.phoneConfirmed ? 'good' : 'warn'}">${profile.phoneConfirmed ? 'تأییدشده' : 'تأییدنشده'}</span></div>
+        <label class="field"><span class="field-label">نام نمایشی حساب</span><input id="accountFullName" type="text" maxlength="80" value="${esc(profile.full_name || '')}" autocomplete="name"></label>
+        <div class="row wrap"><button class="btn primary" type="button" data-act="account:saveProfile">ذخیرهٔ نام</button><button class="btn ghost" type="button" data-act="app:signout">خروج از حساب</button><span class="small muted">اطلاعات خصوصی فقط برای این حساب قابل دسترسی است.</span></div>
+      </div>
+    </section>` : '';
     return `
+      ${accountHTML}
       <div class="row wrap" style="justify-content:space-between;gap:10px">
         <div>
           <h2 style="font-size:19px">تنظیمات</h2>
@@ -185,13 +197,13 @@ export const settings = {
         <div class="card-head"><div class="card-title">${icon('sparkles', 16)} درباره روزانه</div></div>
         <div class="card-body">
           <div class="row wrap" style="justify-content:space-between;gap:10px">
-            <div class="set-label"><strong>نصب روی دستگاه</strong><span>برای دسترسی سریع و استفاده آفلاین</span></div>
+            <div class="set-label"><strong>نصب روی دستگاه</strong><span>برای دسترسی سریع از صفحهٔ اصلی دستگاه</span></div>
             <button class="btn primary sm" data-act="app:install">${icon('download', 15)} نصب برنامه</button>
           </div>
           <p class="small muted" style="line-height:2">
             روزانه یک دستیار کامل برای مدیریت کارهای روزمره است: کارها با زیرکار و تکرار، پروژه‌ها، برد کانبان،
-            تقویم شمسی، عادت‌ها، تایمر تمرکز، یادداشت‌ها، اهداف و گزارش‌ها. همه اطلاعات فقط روی همین دستگاه
-            (حافظه مرورگر) ذخیره می‌شود و جایی ارسال نمی‌شود.
+            تقویم شمسی، عادت‌ها، تایمر تمرکز، یادداشت‌ها، اهداف و گزارش‌ها. داده‌های حساب به‌صورت جداگانه در
+            حساب شما همگام می‌شود و نسخه‌ای محلی نیز روی همین دستگاه نگه داشته می‌شود.
           </p>
           <div class="divider"></div>
           <div class="row wrap" style="gap:10px">
@@ -270,6 +282,18 @@ export const settings = {
   },
 
   actions: {
+    'account:saveProfile': async () => {
+      const fullName = document.getElementById('accountFullName')?.value.trim() || '';
+      if (!fullName || fullName.length > 80) {
+        toast('نام باید بین ۱ تا ۸۰ نویسه باشد.', 'error');
+        return;
+      }
+      try {
+        const result = await apiRequest('/api/profile', { method: 'PATCH', body: { full_name: fullName } });
+        window.dispatchEvent(new CustomEvent('roozaneh:profile-updated', { detail: result.profile }));
+        toast('نام حساب ذخیره شد');
+      } catch (error) { toast(error.message, 'error', 5000); }
+    },
     'set:theme': ({ theme }) => {
       applyTheme({ ...getState().settings, theme });
       updateSettings({ theme });
