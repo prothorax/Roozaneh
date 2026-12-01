@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roozaneh-shell-v2';
+const CACHE_NAME = 'roozaneh-shell-v3';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   './apple-touch-icon.png',
   './icon.svg',
   './assets/css/style.css',
+  './assets/fonts/Vazirmatn-Variable.woff2',
   './js/app.js',
   './js/register-sw.js',
   './js/forms.js',

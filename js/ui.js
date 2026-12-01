@@ -69,6 +69,11 @@ export function applyTheme(settings) {
   const root = document.documentElement;
   root.dataset.theme = resolved;
   root.dataset.accent = st.accent || 'mint';
+  root.dataset.fontFamily = ['vazirmatn', 'system'].includes(st.fontFamily) ? st.fontFamily : 'vazirmatn';
+  const fontScale = [0.9, 1, 1.1, 1.2].includes(Number(st.fontScale)) ? Number(st.fontScale) : 1;
+  const lineSpacingScale = { compact: 0.92, normal: 1, relaxed: 1.1 }[st.lineSpacing] || 1;
+  root.style.setProperty('--font-scale', String(fontScale));
+  root.style.setProperty('--line-height-scale', String(lineSpacingScale));
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f6fb' : '#0e1015');
   // همگام‌سازی رنگ نوار وضعیت مرورگر با پس‌زمینه واقعی

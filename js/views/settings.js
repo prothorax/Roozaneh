@@ -18,6 +18,19 @@ const THEMES = [
   { key: 'system', label: 'هماهنگ با سیستم' },
 ];
 
+const FONT_SCALES = [
+  { value: 0.9, label: 'کوچک' },
+  { value: 1, label: 'معمولی' },
+  { value: 1.1, label: 'بزرگ' },
+  { value: 1.2, label: 'بزرگ‌تر' },
+];
+
+const LINE_SPACINGS = [
+  { key: 'compact', label: 'فشرده' },
+  { key: 'normal', label: 'معمولی' },
+  { key: 'relaxed', label: 'باز' },
+];
+
 function download(name, text) {
   try {
     const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
@@ -75,6 +88,34 @@ export const settings = {
               </button>`).join('')}
             </div>
           </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><div class="card-title">${icon('book', 16)} ظاهر نوشته‌ها</div></div>
+        <div class="card-body">
+          <div class="set-row set-row-controls">
+            <div class="set-label"><strong>فونت فارسی</strong><span>وزیرمتن برای خوانایی بهتر متن فارسی</span></div>
+            <div class="field" style="width:220px;max-width:100%">
+              <select id="setFontFamily" aria-label="فونت فارسی">
+                <option value="vazirmatn" ${s.settings.fontFamily === 'vazirmatn' ? 'selected' : ''}>وزیرمتن</option>
+                <option value="system" ${s.settings.fontFamily === 'system' ? 'selected' : ''}>فونت پیش‌فرض دستگاه</option>
+              </select>
+            </div>
+          </div>
+          <div class="set-row set-row-controls">
+            <div class="set-label"><strong>اندازه نوشته</strong><span>تنظیم متن تمام بخش‌های برنامه</span></div>
+            <div class="chips">
+              ${FONT_SCALES.map((size) => `<label class="chip-radio" data-act="set:fontScale" data-scale="${size.value}"><input type="radio" name="fontScale" ${Number(s.settings.fontScale) === size.value ? 'checked' : ''}><span>${size.label}</span></label>`).join('')}
+            </div>
+          </div>
+          <div class="set-row set-row-controls">
+            <div class="set-label"><strong>فاصلهٔ خطوط</strong><span>فشرده‌تر یا راحت‌تر برای مطالعه</span></div>
+            <div class="chips">
+              ${LINE_SPACINGS.map((spacing) => `<label class="chip-radio" data-act="set:lineSpacing" data-spacing="${spacing.key}"><input type="radio" name="lineSpacing" ${s.settings.lineSpacing === spacing.key ? 'checked' : ''}><span>${spacing.label}</span></label>`).join('')}
+            </div>
+          </div>
+          <p class="small muted">پیش‌نمایش: روزانه، ساده‌تر و خواناتر</p>
         </div>
       </section>
 
@@ -170,6 +211,10 @@ export const settings = {
     if (name) {
       name.addEventListener('change', () => updateSettings({ name: name.value.trim() }));
     }
+    const fontFamily = root.querySelector('#setFontFamily');
+    if (fontFamily) {
+      fontFamily.addEventListener('change', () => updateSettings({ fontFamily: fontFamily.value }));
+    }
     const bindNumber = (id, key, min, max) => {
       const el = root.querySelector(`#${id}`);
       if (!el) return;
@@ -229,6 +274,8 @@ export const settings = {
       applyTheme({ ...getState().settings, theme });
       updateSettings({ theme });
     },
+    'set:fontScale': ({ scale }) => updateSettings({ fontScale: Number(scale) }),
+    'set:lineSpacing': ({ spacing }) => updateSettings({ lineSpacing: spacing }),
     'set:accent': ({ accent }) => {
       applyTheme({ ...getState().settings, accent });
       updateSettings({ accent });

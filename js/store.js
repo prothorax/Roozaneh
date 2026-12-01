@@ -41,6 +41,9 @@ function emptyShape() {
       pomodoroBreak: 5,
       pomodoroLong: 15,
       showDone: true,
+      fontFamily: 'vazirmatn',
+      fontScale: 1,
+      lineSpacing: 'normal',
     },
     projects: [],
     tasks: [],
@@ -183,6 +186,9 @@ function normalize(input) {
     pomodoroBreak: safeNumber(rawSettings.pomodoroBreak, 1, 60, 5),
     pomodoroLong: safeNumber(rawSettings.pomodoroLong, 1, 90, 15),
     showDone: rawSettings.showDone !== false,
+    fontFamily: ['vazirmatn', 'system'].includes(rawSettings.fontFamily) ? rawSettings.fontFamily : 'vazirmatn',
+    fontScale: [0.9, 1, 1.1, 1.2].includes(Number(rawSettings.fontScale)) ? Number(rawSettings.fontScale) : 1,
+    lineSpacing: ['compact', 'normal', 'relaxed'].includes(rawSettings.lineSpacing) ? rawSettings.lineSpacing : 'normal',
   };
 
   s.tasks = rows('tasks').map((task) => ({
