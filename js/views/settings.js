@@ -58,7 +58,13 @@ export const settings = {
   render(s, context = {}) {
     const profile = context.profile || null;
     const openCount = s.tasks.filter((t) => t.status !== 'done').length;
-    const accountHTML = profile ? `<section class="card">
+    const accountHTML = profile && profile.isDemo ? `<section class="card">
+      <div class="card-head"><div class="card-title">${icon('settings', 16)} نسخهٔ آزمایشی</div><div class="card-actions"><span class="chip warn">محلی</span></div></div>
+      <div class="card-body">
+        <p class="small muted">این نسخه بدون حساب کاربری، پیامک یا همگام‌سازی اجرا می‌شود. تغییرها فقط در همین مرورگر و جدا از داده‌های حساب واقعی نگهداری می‌شوند.</p>
+        <button class="btn ghost" type="button" data-act="app:exitDemo">خروج از نسخهٔ آزمایشی</button>
+      </div>
+    </section>` : profile ? `<section class="card">
       <div class="card-head"><div class="card-title">${icon('settings', 16)} حساب کاربری</div><div class="card-actions">${profile.role === 'admin' ? '<span class="chip on">مدیر</span>' : ''}</div></div>
       <div class="card-body">
         <div class="set-row"><div class="set-label"><strong>ایمیل</strong><span>${esc(profile.email || '—')}</span></div><span class="chip ${profile.emailConfirmed ? 'good' : 'warn'}">${profile.emailConfirmed ? 'تأییدشده' : 'تأییدنشده'}</span></div>

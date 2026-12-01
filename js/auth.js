@@ -137,10 +137,14 @@ function authShell(appName, message = '') {
     <div class="auth-brand"><span class="brand-mark">روز</span><div><h1 id="authTitle">${esc(appName || 'روزانه')}</h1><p>حساب امن و اطلاعات شخصی شما</p></div></div>
     <div class="auth-message" data-auth-message role="status" aria-live="polite">${message ? esc(message) : ''}</div>
     <div data-auth-form></div>
+    <section class="auth-demo" aria-label="ورود آزمایشی">
+      <button class="btn ghost block" type="button" data-demo-entry>ورود آزمایشی</button>
+      <p>بدون ثبت‌نام یا تنظیم سرور؛ داده‌ها فقط در همین مرورگر و جدا از حساب‌های واقعی می‌مانند.</p>
+    </section>
   </section><p class="auth-footnote">اطلاعات هر حساب جدا نگهداری می‌شود.</p></main>`;
 }
 
-export function mountAuthScreen(root, { config, initialProfile = null, onAuthenticated, onSignedOut } = {}) {
+export function mountAuthScreen(root, { config, initialProfile = null, onAuthenticated, onSignedOut, onDemo } = {}) {
   const appName = config && config.appName || 'روزانه';
   root.innerHTML = authShell(appName, callbackError);
   root.hidden = false;
@@ -153,6 +157,16 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
   const showMessage = (text, type = 'info') => {
     messageEl.textContent = text || '';
     messageEl.className = `auth-message ${type}`;
+  };
+  root.onclick = (event) => {
+    const button = event.target.closest('[data-demo-entry]');
+    if (!button || typeof onDemo !== 'function' || button.disabled) return;
+    event.preventDefault();
+    button.disabled = true;
+    Promise.resolve().then(() => onDemo()).catch((error) => {
+      button.disabled = false;
+      showMessage(error.message || 'ورود آزمایشی ممکن نشد.', 'error');
+    });
   };
   const setBusy = (button, value, label) => {
     busy = value;

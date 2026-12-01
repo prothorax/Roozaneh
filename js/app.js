@@ -2,8 +2,8 @@
 import { esc, toFa, pct } from './util.js';
 import { icon, closeModal, progress, toast, applyTheme, openModal } from './ui.js';
 import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
-import { getState, subscribe, updateSettings, connectAccount, disconnectAccount } from './store.js';
-import { apiRequest, getSession, signOut, mountAuthScreen } from './auth.js';
+import { getState, subscribe, updateSettings, connectAccount, disconnectAccount, enterDemoMode } from './store.js';
+import { apiRequest, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -43,6 +43,7 @@ actions['app:signout'] = async () => {
   await signOut();
   showAuthScreen('از حساب خارج شدید.');
 };
+actions['app:exitDemo'] = () => showAuthScreen('از حالت آزمایشی خارج شدید.');
 actions['app:navMore'] = () => {
   const visibleViews = availableViews();
   openModal({
@@ -203,8 +204,12 @@ function render() {
 
   renderSidebar(s, id);
   renderTopbar(s, view);
-  announcementEl.hidden = !String(appConfig.announcement || '').trim();
-  announcementEl.textContent = appConfig.announcement || '';
+  const demoNotice = accountProfile.isDemo
+    ? 'حالت آزمایشی — داده‌ها فقط در این مرورگر ذخیره می‌شوند و به حساب واقعی یا فضای ابری نمی‌روند.'
+    : String(appConfig.announcement || '').trim();
+  announcementEl.hidden = !demoNotice;
+  announcementEl.textContent = demoNotice;
+  announcementEl.classList.toggle('demo-announcement', Boolean(accountProfile.isDemo));
 
   const activeEl = document.activeElement;
   const keepId = activeEl && viewEl.contains(activeEl) && activeEl.id ? activeEl.id : null;
@@ -322,6 +327,7 @@ window.addEventListener('roozaneh:sync-error', (event) => {
 });
 
 async function onAuthenticated(profile) {
+  if (accountProfile && accountProfile.isDemo) { clearSession(); return; }
   if (!profile || !profile.id) throw new Error('پروفایل حساب پیدا نشد.');
   accountProfile = profile;
   try {
@@ -341,16 +347,34 @@ async function onAuthenticated(profile) {
   render();
 }
 
+function onDemoRequested() {
+  clearSession();
+  enterDemoMode();
+  accountProfile = {
+    id: 'local-demo',
+    full_name: 'کاربر آزمایشی',
+    role: 'demo',
+    isDemo: true,
+  };
+  appReady = true;
+  authRoot.hidden = true;
+  appRoot.hidden = false;
+  document.title = `${appConfig.appName || 'روزانه'} — نسخهٔ آزمایشی`;
+  render();
+}
+
 function showAuthScreen(message = '') {
   appReady = false;
   accountProfile = null;
   disconnectAccount();
   appRoot.hidden = true;
   authRoot.hidden = false;
+  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
   authController = mountAuthScreen(authRoot, {
     config: appConfig,
     onAuthenticated,
     onSignedOut: () => showAuthScreen(),
+    onDemo: onDemoRequested,
   });
   if (message) authController.showMessage(message, 'success');
 }
@@ -374,6 +398,7 @@ async function startApp() {
     config: appConfig,
     onAuthenticated,
     onSignedOut: () => showAuthScreen(),
+    onDemo: onDemoRequested,
   });
   if (getSession()) {
     try {

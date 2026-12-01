@@ -3,6 +3,7 @@ import { uid } from './util.js';
 import { todayIso, addDays, addJalaliMonths, weekStartIso, isoOf, isValidIso } from './jalali.js';
 
 const KEY = 'roozaneh.state.v1';
+const DEMO_KEY = `${KEY}.demo`;
 
 export const PRIORITIES = [
   { key: 'urgent', label: 'فوری', color: '#ff6b6b' },
@@ -279,6 +280,7 @@ function normalize(input) {
 
 const LEGACY_MIGRATION_KEY = `${KEY}.legacy-owner`;
 let accountId = null;
+let demoMode = false;
 let remoteSync = null;
 let remoteReady = false;
 let accountGeneration = 0;
@@ -338,8 +340,30 @@ function scheduleRemoteSync() {
   }, 650);
 }
 
+export function enterDemoMode() {
+  accountGeneration += 1;
+  if (remoteTimer) clearTimeout(remoteTimer);
+  remoteTimer = null;
+  accountId = null;
+  remoteSync = null;
+  remoteReady = false;
+  demoMode = true;
+
+  try {
+    const cached = localStorage.getItem(DEMO_KEY);
+    state = cached ? normalize(JSON.parse(cached)) : normalize(seed());
+  } catch (error) {
+    console.warn('بارگذاری داده‌های آزمایشی ناموفق بود', error);
+    state = normalize(seed());
+  }
+  save();
+  emit();
+  return true;
+}
+
 export async function connectAccount(id, sync) {
   if (!id) throw new Error('شناسهٔ حساب معتبر نیست.');
+  demoMode = false;
   const generation = ++accountGeneration;
   if (remoteTimer) clearTimeout(remoteTimer);
   accountId = String(id);
@@ -382,6 +406,7 @@ export function disconnectAccount() {
   if (remoteTimer) clearTimeout(remoteTimer);
   remoteTimer = null;
   accountId = null;
+  demoMode = false;
   remoteSync = null;
   remoteReady = false;
   state = normalize(emptyShape());
@@ -391,7 +416,7 @@ export function disconnectAccount() {
 export function save() {
   let saved = true;
   try {
-    localStorage.setItem(accountId ? accountStorageKey() : KEY, JSON.stringify(state));
+    localStorage.setItem(demoMode ? DEMO_KEY : (accountId ? accountStorageKey() : KEY), JSON.stringify(state));
   } catch (e) {
     saved = false;
     console.warn('ذخیره‌سازی ناموفق بود', e);

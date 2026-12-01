@@ -1151,3 +1151,18 @@ body.modal-open { overflow: hidden; }
 @media (max-width: 560px) {
   .admin-sms-settings { padding: 13px; margin-inline: -2px; }
 }
+
+
+
+/* ---------- ورود بدون نیاز به پیکربندی ---------- */
+.auth-demo {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface-2));
+}
+.auth-demo .btn { min-height: 46px; border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.auth-demo p { margin-top: 8px; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); line-height: 1.7; }
+.auth-demo .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.demo-announcement { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); }
