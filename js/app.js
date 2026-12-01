@@ -173,13 +173,21 @@ function render() {
 }
 
 let scheduled = false;
+let scheduleTimer = null;
 function scheduleRender() {
   if (scheduled) return;
   scheduled = true;
-  requestAnimationFrame(() => {
+  const run = () => {
+    if (!scheduled) return;
     scheduled = false;
+    if (scheduleTimer) clearTimeout(scheduleTimer);
+    scheduleTimer = null;
     render();
-  });
+  };
+  // اگر مرورگر در پس‌زمینه باشد requestAnimationFrame اجرا نمی‌شود؛
+  // زمان‌بند پشتیبان تضمین می‌کند تغییرها همیشه روی صفحه بیایند.
+  requestAnimationFrame(run);
+  scheduleTimer = setTimeout(run, 80);
 }
 
 /* ---------------- رویدادها ---------------- */

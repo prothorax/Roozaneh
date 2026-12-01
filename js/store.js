@@ -314,11 +314,15 @@ export function setTaskDone(id, done) {
 }
 
 export function setTaskStatus(id, status) {
+  if (status === 'done') {
+    setTaskDone(id, true);
+    return;
+  }
   mutate((s) => {
     const t = s.tasks.find((x) => x.id === id);
     if (!t) return;
     t.status = status;
-    t.doneAt = status === 'done' ? Date.now() : null;
+    t.doneAt = null;
   });
 }
 
