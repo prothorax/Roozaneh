@@ -73,15 +73,10 @@ export function applyTheme(settings) {
   if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f6fb' : '#0e1015');
   // همگام‌سازی رنگ نوار وضعیت مرورگر با پس‌زمینه واقعی
   document.body.style.backgroundColor = resolved === 'light' ? '#f4f6fb' : '#0e1015';
-  // نوار کنار لایهٔ جداگانه‌ای در برخی مرورگرها دارد و رنگ تازه را نمی‌گیرد؛
-  // یک بار بازسازی اجباری رنگ آن را همگام می‌کند.
+  // نوار کنار در بعضی مرورگرها لایهٔ جدا دارد و رنگ تازه را نمی‌گیرد؛ رنگش را
+  // مستقیم هم می‌نویسیم تا با تم هم‌گام بماند.
   const side = document.getElementById('sidebar');
-  if (side) {
-    const prev = side.style.visibility;
-    side.style.visibility = 'hidden';
-    void side.offsetHeight;
-    side.style.visibility = prev;
-  }
+  if (side) side.style.backgroundColor = resolved === 'light' ? '#ffffff' : '#12151d';
 }
 
 /* ---------------- توست ---------------- */

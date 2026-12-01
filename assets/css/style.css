@@ -154,6 +154,11 @@ svg { display: block; }
 }
 .nav-badge.hot { background: color-mix(in srgb, var(--danger) 22%, transparent); color: var(--danger); }
 
+/* دکمه «بیشتر» فقط در نمای موبایل دیده می‌شود */
+.nav-more { display: none; }
+
+.palette-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
+
 .side-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -255,7 +260,7 @@ svg { display: block; }
 .grid { display: grid; gap: 16px; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.grid-auto { grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); }
+.grid-auto { grid-template-columns: repeat(auto-fit, minmax(255px, 1fr)); }
 .grid-stats { grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); }
 
 .row { display: flex; align-items: center; gap: 10px; }
@@ -906,18 +911,21 @@ body.modal-open { overflow: hidden; }
   .brand, .side-card, .side-foot { display: none !important; }
   .nav {
     flex-direction: row; gap: 2px; width: 100%;
-    overflow-x: auto; overflow-y: hidden; padding: 0;
+    overflow: hidden; padding: 0;
     scrollbar-width: none;
   }
   .nav::-webkit-scrollbar { display: none; }
+  .nav-item.extra { display: none; }
+  .nav-more { display: flex; }
   .nav-item {
     flex-direction: column; gap: 3px;
-    padding: 7px 9px; border-radius: 11px;
-    font-size: 10px; min-width: 58px; flex: 1 0 auto;
-    justify-content: center;
+    padding: 7px 4px; border-radius: 11px;
+    font-size: 10px; min-width: 0; flex: 1 1 0;
+    justify-content: center; text-align: center;
+    border: none; background: transparent; cursor: pointer;
   }
+  .nav-label { flex: none; font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .nav-item.active::before { display: none; }
-  .nav-label { flex: none; }
   .nav-item.active { background: transparent; color: var(--accent); font-weight: 700; }
   .nav-item.active .nav-icon { color: var(--accent); }
   .nav-badge { position: absolute; top: 2px; inset-inline-end: 6px; min-width: 16px; height: 16px; font-size: 9px; padding: 0 4px; }

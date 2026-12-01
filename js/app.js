@@ -1,6 +1,6 @@
 /* نقطه شروع برنامه: مسیریابی، پوسته و رویدادهای عمومی */
 import { esc, toFa, pct } from './util.js';
-import { icon, closeModal, progress, toast, applyTheme } from './ui.js';
+import { icon, closeModal, progress, toast, applyTheme, openModal } from './ui.js';
 import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
 import { getState, subscribe, updateSettings } from './store.js';
 import { openTaskModal, openSearch } from './forms.js';
@@ -28,6 +28,26 @@ VIEWS.forEach((v) => Object.assign(actions, v.actions || {}));
 actions['app:newtask'] = () => openTaskModal();
 actions['app:search'] = () => openSearch();
 actions['app:reset'] = () => { location.hash = '#/settings'; };
+actions['app:navMore'] = () => {
+  openModal({
+    title: 'همه بخش‌ها',
+    body: `<div class="palette-list">
+      ${VIEWS.map((v) => `<div class="palette-item ${v.id === currentId() ? 'on' : ''}" data-goto="${v.id}">
+        ${icon(v.icon, 17)}
+        <span class="grow">${esc(v.title)}</span>
+        ${v.id === currentId() ? '<span class="palette-kind">فعلی</span>' : ''}
+      </div>`).join('')}
+    </div>`,
+    onInit(root, close) {
+      root.querySelectorAll('[data-goto]').forEach((el) => {
+        el.addEventListener('click', () => {
+          close();
+          location.hash = `#/${el.dataset.goto}`;
+        });
+      });
+    },
+  });
+};
 actions['app:theme'] = () => {
   const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
   const next = current === 'light' ? 'dark' : 'light';
@@ -57,8 +77,10 @@ function renderSidebar(s, activeId) {
   const open = s.tasks.filter((t) => t.status !== 'done');
   const late = open.filter((t) => t.due && t.due < today);
   const todayTasks = s.tasks.filter((t) => t.due === today);
-  const doneToday = s.tasks.filter((t) => t.doneAt && isoOf(new Date(t.doneAt)) === today).length;
+  const doneToday = todayTasks.filter((t) => t.status === 'done').length;
   const p = pct(doneToday, todayTasks.length);
+  const FIRST_ON_MOBILE = ['dashboard', 'tasks', 'calendar', 'habits', 'focus'];
+  const activeIsExtra = !FIRST_ON_MOBILE.includes(activeId);
 
   sidebarEl.innerHTML = `
     <div class="brand">
@@ -71,12 +93,17 @@ function renderSidebar(s, activeId) {
         if (v.id === 'tasks' && late.length) badge = `<span class="nav-badge hot">${toFa(late.length)}</span>`;
         else if (v.id === 'tasks' && open.length) badge = `<span class="nav-badge">${toFa(open.length)}</span>`;
         if (v.id === 'notes' && s.notes.filter((n) => n.pinned).length) badge = `<span class="nav-badge">${toFa(s.notes.filter((n) => n.pinned).length)}</span>`;
-        return `<a class="nav-item ${v.id === activeId ? 'active' : ''}" href="#/${v.id}">
+        const extra = FIRST_ON_MOBILE.includes(v.id) ? '' : 'extra';
+        return `<a class="nav-item ${v.id === activeId ? 'active' : ''} ${extra}" href="#/${v.id}" data-nav="${v.id}">
           <span class="nav-icon">${icon(v.icon, 19)}</span>
           <span class="nav-label">${v.title}</span>
           ${badge}
         </a>`;
       }).join('')}
+      <button class="nav-item nav-more ${activeIsExtra ? 'active' : ''}" data-act="app:navMore" type="button">
+        <span class="nav-icon">${icon('more', 19)}</span>
+        <span class="nav-label">بیشتر</span>
+      </button>
     </nav>
     <div class="side-card">
       <div class="side-card-title"><span>پیشرفت امروز</span><strong>${toFa(p)}٪</strong></div>
@@ -108,7 +135,7 @@ function renderTopbar(s, view) {
 
 function render() {
   const s = getState();
-  applyTheme(s);
+  applyTheme(s.settings);
   const id = currentId();
   const view = byId[id];
 

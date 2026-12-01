@@ -68,7 +68,9 @@ export const dashboard = {
           <div class="card-body">
             ${openToday.length
               ? openToday.slice(0, 7).map(taskRow).join('')
-              : emptyState('برای امروز کاری نمانده', 'همه کارهای امروز انجام شده‌اند', 'checkCircle')}
+              : (todays.length
+                ? emptyState('همه کارهای امروز انجام شده', 'برای امروز کاری نمانده؛ فردا را نگاه کن', 'checkCircle')
+                : emptyState('برای امروز کاری ثبت نشده', 'یک کار تازه برای امروز بساز', 'inbox'))}
             ${openToday.length > 7 ? `<a class="link-btn" href="#/tasks" style="align-self:flex-start">${toFa(openToday.length - 7)} کار دیگر…</a>` : ''}
           </div>
           <div class="card-foot">

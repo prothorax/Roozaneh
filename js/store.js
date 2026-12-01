@@ -398,12 +398,15 @@ export function deleteHabit(id) {
 }
 
 export function toggleHabitDay(habitId, iso) {
+  const day = iso || todayIso();
+  // ثبت روزهای آینده معنی ندارد؛ فقط امروز و گذشته قابل ثبت است
+  if (day > todayIso()) return;
   mutate((s) => {
     const h = s.habits.find((x) => x.id === habitId);
     if (!h) return;
     if (!h.log) h.log = {};
-    if (h.log[iso]) delete h.log[iso];
-    else h.log[iso] = 1;
+    if (h.log[day]) delete h.log[day];
+    else h.log[day] = 1;
   });
 }
 
