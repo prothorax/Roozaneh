@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('node:http');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -115,11 +116,11 @@ async function database(table, query, options = {}) {
 
 async function getAppSettings() {
   const result = await database('app_settings', {
-    select: 'id,app_name,registration_enabled,announcement', id: 'eq.1', limit: '1',
+    select: 'id,app_name,registration_enabled,announcement,sms_provider,sms_config', id: 'eq.1', limit: '1',
   });
   return Array.isArray(result.data) && result.data[0]
     ? result.data[0]
-    : { id: 1, app_name: 'روزانه', registration_enabled: true, announcement: '' };
+    : { id: 1, app_name: 'روزانه', registration_enabled: true, announcement: '', sms_provider: 'supabase', sms_config: null };
 }
 
 async function getProfile(id) {
@@ -210,6 +211,160 @@ function takeRateLimit(req, key, max = 8, windowMs = 10 * 60 * 1000) {
   }
   bucket.count += 1;
   if (bucket.count > max) throw new ApiError(429, 'تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.', 'rate_limited');
+}
+
+function smsEncryptionKey() {
+  if (!SUPABASE_SERVICE_ROLE_KEY) throw new ApiError(503, 'کلید سروری Supabase تنظیم نشده است.', 'backend_not_configured');
+  return crypto.createHash('sha256').update('roozaneh-sms-config-v1:').update(SUPABASE_SERVICE_ROLE_KEY).digest();
+}
+
+function encryptSmsConfig(value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', smsEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+  return { v: 1, iv: iv.toString('hex'), tag: cipher.getAuthTag().toString('hex'), data: encrypted.toString('base64') };
+}
+
+function decryptSmsConfig(value) {
+  if (!value || typeof value !== 'object' || !value.v) return {};
+  try {
+    if (value.v !== 1 || !value.iv || !value.tag || !value.data) throw new Error('invalid payload');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', smsEncryptionKey(), Buffer.from(value.iv, 'hex'));
+    decipher.setAuthTag(Buffer.from(value.tag, 'hex'));
+    const decoded = Buffer.concat([
+      decipher.update(Buffer.from(value.data, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+    const parsed = JSON.parse(decoded);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function smsProviderReady(provider, config) {
+  if (provider === 'sms_ir') return Boolean(config.smsIr && config.smsIr.apiKey && config.smsIr.templateId && config.smsIr.parameterName);
+  if (provider === 'meli_payamak') return Boolean(config.meliPayamak && config.meliPayamak.username && config.meliPayamak.password && config.meliPayamak.bodyId);
+  if (provider === 'faraz_sms') return Boolean(config.farazSms && config.farazSms.apiKey && config.farazSms.patternCode && config.farazSms.lineNumber && config.farazSms.attributeName);
+  return provider === 'supabase';
+}
+
+function adminSettingsPayload(settings) {
+  const provider = ['supabase', 'sms_ir', 'meli_payamak', 'faraz_sms'].includes(settings.sms_provider)
+    ? settings.sms_provider : 'supabase';
+  const config = decryptSmsConfig(settings.sms_config);
+  const selected = provider === 'sms_ir' ? config.smsIr || {}
+    : provider === 'meli_payamak' ? config.meliPayamak || {}
+      : provider === 'faraz_sms' ? config.farazSms || {} : {};
+  return {
+    appName: settings.app_name || 'روزانه',
+    registrationEnabled: settings.registration_enabled !== false,
+    announcement: settings.announcement || '',
+    smsProvider: provider,
+    smsConfigured: smsProviderReady(provider, config),
+    smsSaved: {
+      apiKey: Boolean(selected.apiKey),
+      username: Boolean(selected.username),
+      password: Boolean(selected.password),
+    },
+    smsFields: {
+      templateId: selected.templateId || '',
+      parameterName: selected.parameterName || 'Code',
+      bodyId: selected.bodyId || '',
+      patternCode: selected.patternCode || '',
+      lineNumber: selected.lineNumber || '',
+      attributeName: selected.attributeName || 'var1',
+    },
+  };
+}
+
+function normalizeE164(value) {
+  const phone = String(value || '').trim().replace(/[\s()-]/g, '');
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new ApiError(400, 'شماره را با کد کشور وارد کنید؛ نمونه: +989123456789', 'invalid_phone');
+  return phone;
+}
+
+function iranianSmsNumber(e164) {
+  const digits = e164.replace(/\D/g, '');
+  if (!digits.startsWith('98') || digits.length !== 12 || digits[2] !== '9') {
+    throw new ApiError(400, 'این پنل پیامکی فقط شماره‌های موبایل ایران را پشتیبانی می‌کند.', 'unsupported_sms_phone');
+  }
+  const national = `0${digits.slice(2)}`;
+  return { national, mobile: digits.slice(2) };
+}
+
+function smsCodeHash(userId, phone, code) {
+  return crypto.createHmac('sha256', SUPABASE_SERVICE_ROLE_KEY).update(`${userId}:${phone}:${code}`).digest('hex');
+}
+
+async function sendProviderSms(provider, config, phone, code) {
+  const iran = iranianSmsNumber(phone);
+  let response;
+  let text = '';
+  let data = null;
+  const request = async (url, options) => {
+    try {
+      response = await fetch(url, { ...options, signal: AbortSignal.timeout(12000) });
+      text = await response.text();
+      try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    } catch {
+      throw new ApiError(502, 'ارتباط با پنل پیامکی برقرار نشد؛ تنظیمات API و دسترسی سرور را بررسی کنید.', 'sms_provider_unreachable');
+    }
+    if (!response.ok) throw new ApiError(502, 'پنل پیامکی درخواست را نپذیرفت؛ کلید، قالب و اعتبار پنل را بررسی کنید.', 'sms_provider_rejected');
+  };
+
+  if (provider === 'sms_ir') {
+    const settings = config.smsIr;
+    await request('https://api.sms.ir/v1/send/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-API-KEY': settings.apiKey },
+      body: JSON.stringify({
+        mobile: iran.mobile,
+        templateId: Number(settings.templateId),
+        parameters: [{ name: settings.parameterName, value: code }],
+      }),
+    });
+    if (!data || Number(data.status) !== 1) throw new ApiError(502, 'ارسال پیامک ناموفق بود؛ شناسهٔ قالب و متغیر کد را بررسی کنید.', 'sms_provider_rejected');
+    return;
+  }
+
+  if (provider === 'meli_payamak') {
+    const settings = config.meliPayamak;
+    await request('https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/plain' },
+      body: new URLSearchParams({
+        username: settings.username,
+        password: settings.password,
+        text: code,
+        to: iran.national,
+        bodyId: String(settings.bodyId),
+      }).toString(),
+    });
+    if (!/^\d{16,}$/.test(text.trim())) throw new ApiError(502, 'ارسال پیامک ناموفق بود؛ نام کاربری، کلید API و کد متن پیش‌فرض را بررسی کنید.', 'sms_provider_rejected');
+    return;
+  }
+
+  if (provider === 'faraz_sms') {
+    const settings = config.farazSms;
+    await request('https://api.iranpayamak.com/ws/v1/sms/pattern', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'Api-Key': settings.apiKey },
+      body: JSON.stringify({
+        code: settings.patternCode,
+        attributes: { [settings.attributeName]: code },
+        recipient: iran.national,
+        line_number: settings.lineNumber,
+        number_format: 'english',
+      }),
+    });
+    if (!data || data.success === false || data.error || (data.status !== undefined && ![1, '1', 200, '200', 'success', 'Success', true].includes(data.status))) {
+      throw new ApiError(502, 'ارسال پیامک ناموفق بود؛ کلید API، شماره خط و پترن فراز اس‌ام‌اس را بررسی کنید.', 'sms_provider_rejected');
+    }
+    return;
+  }
+
+  throw new ApiError(503, 'ارائه‌دهندهٔ پیامک پیکربندی نشده است.', 'sms_provider_not_configured');
 }
 
 async function authProxy(req, res, endpoint, { method = 'POST', body, token = '' } = {}) {
@@ -318,6 +473,91 @@ async function handleApi(req, res, url) {
     return authProxy(req, res, 'resend', { body: { type: 'signup', email } });
   }
 
+  if (route === '/api/auth/phone/send' && method === 'POST') {
+    const identity = await authenticate(req);
+    if (!identity.emailConfirmed) throw new ApiError(403, 'ابتدا ایمیل خود را تأیید کنید.', 'email_verification_required');
+    takeRateLimit(req, `phone-sms:${identity.user.id}`, 3);
+    const body = await readJson(req);
+    const phone = normalizeE164(body.phone);
+    const settings = await getAppSettings();
+    const provider = settings.sms_provider || 'supabase';
+    if (provider === 'supabase') {
+      return authProxy(req, res, 'user', { method: 'PUT', token: identity.token, body: { phone } });
+    }
+    const config = decryptSmsConfig(settings.sms_config);
+    if (!smsProviderReady(provider, config)) {
+      throw new ApiError(503, 'تنظیمات پنل پیامکی کامل نیست؛ مدیر باید اطلاعات پنل و قالب کد را در مدیریت ذخیره کند.', 'sms_provider_not_configured');
+    }
+    const existingResult = await database('phone_verifications', {
+      select: 'created_at', user_id: `eq.${identity.user.id}`, limit: '1',
+    });
+    const existing = Array.isArray(existingResult.data) ? existingResult.data[0] : null;
+    if (existing && Date.now() - Date.parse(existing.created_at) < 60 * 1000) {
+      throw new ApiError(429, 'برای ارسال دوبارهٔ کد، یک دقیقه صبر کنید.', 'sms_cooldown');
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    await supabaseRequest('/rest/v1/phone_verifications?on_conflict=user_id', {
+      method: 'POST', admin: true,
+      body: {
+        user_id: identity.user.id,
+        phone,
+        code_hash: smsCodeHash(identity.user.id, phone, code),
+        expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        attempts: 0,
+        created_at: new Date().toISOString(),
+      },
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    });
+    try {
+      await sendProviderSms(provider, config, phone, code);
+    } catch (error) {
+      await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' }).catch(() => {});
+      throw error;
+    }
+    return sendJson(res, 200, { sent: true });
+  }
+
+  if (route === '/api/auth/phone/verify' && method === 'POST') {
+    const identity = await authenticate(req);
+    if (!identity.emailConfirmed) throw new ApiError(403, 'ابتدا ایمیل خود را تأیید کنید.', 'email_verification_required');
+    const body = await readJson(req);
+    const phone = normalizeE164(body.phone);
+    const code = String(body.token || '').trim();
+    if (!/^\d{6}$/.test(code)) throw new ApiError(400, 'کد تأیید باید ۶ رقم باشد.', 'invalid_sms_code');
+    const settings = await getAppSettings();
+    const provider = settings.sms_provider || 'supabase';
+    if (provider === 'supabase') {
+      return authProxy(req, res, 'verify', { body: { type: 'phone_change', phone, token: code } });
+    }
+    const result = await database('phone_verifications', {
+      select: 'phone,code_hash,expires_at,attempts', user_id: `eq.${identity.user.id}`, limit: '1',
+    });
+    const challenge = Array.isArray(result.data) ? result.data[0] : null;
+    if (!challenge || challenge.phone !== phone) throw new ApiError(400, 'برای این شماره کد فعالی پیدا نشد؛ کد تازه درخواست کنید.', 'sms_challenge_missing');
+    if (Date.parse(challenge.expires_at) <= Date.now()) {
+      await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
+      throw new ApiError(400, 'زمان کد به پایان رسیده است؛ کد تازه درخواست کنید.', 'sms_code_expired');
+    }
+    const attempts = Number(challenge.attempts) || 0;
+    if (attempts >= 5) {
+      await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
+      throw new ApiError(429, 'تعداد تلاش‌ها تمام شد؛ کد تازه درخواست کنید.', 'sms_attempts_exceeded');
+    }
+    const expected = Buffer.from(challenge.code_hash, 'hex');
+    const actual = Buffer.from(smsCodeHash(identity.user.id, phone, code), 'hex');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      const nextAttempts = attempts + 1;
+      if (nextAttempts >= 5) await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
+      else await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'PATCH', body: { attempts: nextAttempts } });
+      throw new ApiError(400, nextAttempts >= 5 ? 'کد نادرست است؛ کد تازه درخواست کنید.' : 'کد تأیید نادرست است.', 'invalid_sms_code');
+    }
+    await supabaseRequest(`/auth/v1/admin/users/${encodeURIComponent(identity.user.id)}`, {
+      method: 'PUT', admin: true, body: { phone, phone_confirm: true },
+    });
+    await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
+    return sendJson(res, 200, { verified: true });
+  }
+
   if (route === '/api/auth/recover' && method === 'POST') {
     takeRateLimit(req, 'recover', 4);
     const body = await readJson(req);
@@ -332,9 +572,7 @@ async function handleApi(req, res, url) {
     if (method === 'GET') return authProxy(req, res, 'user', { method, token });
     const body = await readJson(req);
     if (body.phone) {
-      const phone = String(body.phone).trim();
-      if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new ApiError(400, 'شماره را با کد کشور وارد کنید', 'invalid_phone');
-      return authProxy(req, res, 'user', { method, token, body: { phone } });
+      throw new ApiError(400, 'برای تغییر شماره، کد را از مسیر تأیید موبایل درخواست کنید.', 'phone_flow_required');
     }
     if (body.password && String(body.password).length >= 8) {
       return authProxy(req, res, 'user', { method, token, body: { password: String(body.password) } });
@@ -481,11 +719,7 @@ async function handleApi(req, res, url) {
   if (route === '/api/admin/settings' && method === 'GET') {
     await authenticate(req, { verified: true, admin: true });
     const settings = await getAppSettings();
-    return sendJson(res, 200, {
-      appName: settings.app_name || 'روزانه',
-      registrationEnabled: settings.registration_enabled !== false,
-      announcement: settings.announcement || '',
-    });
+    return sendJson(res, 200, adminSettingsPayload(settings));
   }
 
   if (route === '/api/admin/settings' && method === 'PATCH') {
@@ -506,17 +740,68 @@ async function handleApi(req, res, url) {
       if (announcement.length > 300) throw new ApiError(400, 'پیام برنامه حداکثر ۳۰۰ نویسه است', 'announcement_too_long');
       patch.announcement = announcement;
     }
+    if (body.smsProvider !== undefined || body.smsConfig !== undefined || body.clearSmsCredentials !== undefined) {
+      const settingsNow = await getAppSettings();
+      const provider = body.smsProvider === undefined ? (settingsNow.sms_provider || 'supabase') : String(body.smsProvider);
+      if (!['supabase', 'sms_ir', 'meli_payamak', 'faraz_sms'].includes(provider)) {
+        throw new ApiError(400, 'ارائه‌دهندهٔ پیامک معتبر نیست.', 'invalid_sms_provider');
+      }
+      const currentConfig = decryptSmsConfig(settingsNow.sms_config);
+      const input = body.smsConfig && typeof body.smsConfig === 'object' && !Array.isArray(body.smsConfig) ? body.smsConfig : {};
+      const cleanText = (value, label, max, pattern) => {
+        const text = String(value || '').trim();
+        if (text.length > max || (text && pattern && !pattern.test(text))) throw new ApiError(400, `${label} معتبر نیست.`, 'invalid_sms_setting');
+        return text;
+      };
+      if (provider === 'sms_ir') {
+        const previous = currentConfig.smsIr || {};
+        const next = { ...previous };
+        const apiKey = cleanText(input.apiKey, 'کلید API', 500);
+        if (apiKey) next.apiKey = apiKey;
+        const templateId = cleanText(input.templateId, 'شناسهٔ قالب', 12, /^\d+$/);
+        const parameterName = cleanText(input.parameterName || 'Code', 'نام متغیر قالب', 40, /^[A-Za-z][A-Za-z0-9_]*$/);
+        if (templateId) next.templateId = templateId;
+        next.parameterName = parameterName;
+        if (body.clearSmsCredentials === true) delete next.apiKey;
+        currentConfig.smsIr = next;
+      } else if (provider === 'meli_payamak') {
+        const previous = currentConfig.meliPayamak || {};
+        const next = { ...previous };
+        const username = cleanText(input.username, 'نام کاربری', 100);
+        const password = cleanText(input.password, 'رمز عبور یا کلید API', 500);
+        if (username) next.username = username;
+        if (password) next.password = password;
+        const bodyId = cleanText(input.bodyId, 'شناسهٔ متن پیش‌فرض', 12, /^\d+$/);
+        if (bodyId) next.bodyId = bodyId;
+        if (body.clearSmsCredentials === true) {
+          delete next.username;
+          delete next.password;
+        }
+        currentConfig.meliPayamak = next;
+      } else if (provider === 'faraz_sms') {
+        const previous = currentConfig.farazSms || {};
+        const next = { ...previous };
+        const apiKey = cleanText(input.apiKey, 'کلید API', 500);
+        if (apiKey) next.apiKey = apiKey;
+        const patternCode = cleanText(input.patternCode, 'کد پترن', 100, /^[A-Za-z0-9_-]+$/);
+        const lineNumber = cleanText(input.lineNumber, 'شمارهٔ خط', 30, /^[0-9]+$/);
+        const attributeName = cleanText(input.attributeName || 'var1', 'نام متغیر پترن', 40, /^[A-Za-z][A-Za-z0-9_]*$/);
+        if (patternCode) next.patternCode = patternCode;
+        if (lineNumber) next.lineNumber = lineNumber;
+        next.attributeName = attributeName;
+        if (body.clearSmsCredentials === true) delete next.apiKey;
+        currentConfig.farazSms = next;
+      }
+      patch.sms_provider = provider;
+      patch.sms_config = encryptSmsConfig(currentConfig);
+    }
     if (!Object.keys(patch).length) throw new ApiError(400, 'تغییری برای ذخیره وجود ندارد', 'empty_update');
     const result = await database('app_settings', { id: 'eq.1' }, {
       method: 'PATCH', body: patch, prefer: 'return=representation',
     });
     const settings = Array.isArray(result.data) ? result.data[0] : null;
     if (!settings) throw new ApiError(500, 'تنظیمات برنامه ذخیره نشد', 'settings_save_failed');
-    return sendJson(res, 200, {
-      appName: settings.app_name,
-      registrationEnabled: settings.registration_enabled,
-      announcement: settings.announcement || '',
-    });
+    return sendJson(res, 200, adminSettingsPayload(settings));
   }
 
   throw new ApiError(404, 'مسیر پیدا نشد', 'not_found');

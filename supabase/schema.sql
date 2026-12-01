@@ -21,7 +21,21 @@ create table if not exists public.app_settings (
   app_name text not null default 'روزانه',
   registration_enabled boolean not null default true,
   announcement text not null default '',
+  sms_provider text not null default 'supabase',
+  sms_config jsonb,
   updated_at timestamptz not null default now()
+);
+
+alter table public.app_settings add column if not exists sms_provider text not null default 'supabase';
+alter table public.app_settings add column if not exists sms_config jsonb;
+
+create table if not exists public.phone_verifications (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  phone text not null,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts smallint not null default 0 check (attempts between 0 and 5),
+  created_at timestamptz not null default now()
 );
 
 insert into public.app_settings (id)
@@ -31,12 +45,14 @@ on conflict (id) do nothing;
 alter table public.profiles enable row level security;
 alter table public.user_data enable row level security;
 alter table public.app_settings enable row level security;
+alter table public.phone_verifications enable row level security;
 
 -- Browser clients have no direct table policies. The server uses its secret key
 -- only after verifying the user's Auth token and checking their profile/role.
 drop policy if exists "no direct profile access" on public.profiles;
 drop policy if exists "no direct user data access" on public.user_data;
 drop policy if exists "no direct app settings access" on public.app_settings;
+drop policy if exists "no direct phone verification access" on public.phone_verifications;
 
 create or replace function public.handle_new_roozaneh_user()
 returns trigger

@@ -255,7 +255,7 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
       if (action === 'send-phone') {
         const phoneInput = formRoot.querySelector('[name="phone"]');
         pendingPhone = phoneForSupabase(phoneInput && phoneInput.value);
-        await apiRequest('/api/auth/user', { method: 'PUT', body: { phone: pendingPhone } });
+        await apiRequest('/api/auth/phone/send', { method: 'POST', body: { phone: pendingPhone } });
         if (phoneInput) phoneInput.value = pendingPhone;
         showMessage('کد پیامکی ارسال شد. اگر کد نرسید، کمی بعد دوباره تلاش کنید.', 'success');
       } else if (action === 'resend') {
@@ -305,12 +305,11 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
         await completeLogin(result);
       } else if (form.dataset.form === 'phone') {
         const phone = phoneForSupabase(values.phone);
-        const result = await apiRequest('/api/auth/verify', {
-          method: 'POST', auth: false,
-          body: { type: 'phone_change', phone, token: values.token.trim() },
+        const result = await apiRequest('/api/auth/phone/verify', {
+          method: 'POST', body: { phone, token: values.token.trim() },
         });
-        writeSession(result);
-        await completeLogin(result);
+        if (result.access_token) writeSession(result);
+        await completeLogin(result.access_token ? result : undefined);
       } else if (form.dataset.form === 'recover') {
         await apiRequest('/api/auth/recover', { method: 'POST', auth: false, body: { email: values.email.trim() } });
         switchMode('signin', 'اگر ایمیلی برای این حساب ثبت شده باشد، پیوند بازیابی ارسال می‌شود.');
