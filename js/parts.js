@@ -19,6 +19,7 @@ export function taskRow(t) {
     <div class="tmain">
       <div class="ttitle">${esc(t.title)}</div>
       <div class="tmeta">
+        <span class="chip" style="color:${esc(pr.color)}">${icon('flag', 11)}${esc(pr.label)}</span>
         ${t.status === 'doing' ? '<span class="chip warn">در حال انجام</span>' : ''}
         ${prj ? `<span class="chip"><i style="background:${esc(prj.color)}"></i>${esc(prj.name)}</span>` : ''}
         ${t.due ? `<span class="chip ${late ? 'danger' : ''}">${icon('calendar', 11)}${esc(relLabel(t.due))}</span>` : ''}
@@ -27,7 +28,6 @@ export function taskRow(t) {
         ${(t.tags || []).map((tag) => `<span class="chip tag">#${esc(tag)}</span>`).join('')}
       </div>
     </div>
-    <span class="prio-dot" style="background:${esc(pr.color)}" title="اولویت ${esc(pr.label)}"></span>
   </div>`;
 }
 
