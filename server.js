@@ -4,14 +4,27 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { promisify } = require('node:util');
+const { Pool } = require('pg');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
-const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || '';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const DATABASE_URL = String(process.env.DATABASE_URL || process.env.PG_URI || '').trim();
+const APP_SESSION_SECRET = String(process.env.APP_SESSION_SECRET || '');
+const APP_ENCRYPTION_KEY = String(process.env.APP_ENCRYPTION_KEY || '');
 const INITIAL_ADMIN_EMAIL = String(process.env.INITIAL_ADMIN_EMAIL || '').trim().toLowerCase();
+const APP_BASE_URL = String(process.env.APP_BASE_URL || '').trim().replace(/\/+$/, '');
+const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+const GOOGLE_CLIENT_SECRET = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
+const GOOGLE_ENABLED = Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && APP_BASE_URL);
+const pool = DATABASE_URL ? new Pool({
+  connectionString: DATABASE_URL,
+  max: 10,
+  connectionTimeoutMillis: 10000,
+  idleTimeoutMillis: 30000,
+}) : null;
+const scryptAsync = promisify(crypto.scrypt);
 const MIME = {
   '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.ico': 'image/x-icon',
   '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -41,9 +54,10 @@ function sendJson(res, status, value) {
 }
 
 function sendError(res, error) {
+  if (res.headersSent) return res.end();
   const status = Number(error && error.status) || 500;
   const message = status >= 500 && !(error instanceof ApiError)
-    ? 'خطای داخلی سرور؛ تنظیمات و اتصال پایگاه‌داده را بررسی کنید.'
+    ? 'خطای داخلی سرور؛ اتصال پایگاه‌داده و راه‌اندازی را بررسی کنید.'
     : String(error && error.message || 'درخواست انجام نشد');
   sendJson(res, status, { error: message, code: error && error.code || 'request_failed' });
 }
@@ -64,139 +78,59 @@ async function readJson(req) {
   }
 }
 
-function requireSupabase(admin = false) {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || (admin && !SUPABASE_SERVICE_ROLE_KEY)) {
-    throw new ApiError(503, 'تنظیمات Supabase کامل نیست؛ راهنمای SETUP.md را دنبال کنید.', 'backend_not_configured');
+function requireDatabase() {
+  if (!pool) throw new ApiError(503, 'پایگاه‌داده تنظیم نشده است؛ راهنمای SETUP.md را دنبال کنید.', 'database_not_configured');
+}
+
+function requireAuthConfig() {
+  requireDatabase();
+  if (APP_SESSION_SECRET.length < 32) {
+    throw new ApiError(503, 'کلید نشست سرور باید دست‌کم ۳۲ نویسه داشته باشد.', 'session_secret_not_configured');
   }
 }
 
-function authHeaders({ token = '', admin = false } = {}) {
-  requireSupabase(admin);
-  const key = admin ? SUPABASE_SERVICE_ROLE_KEY : SUPABASE_ANON_KEY;
-  const headers = { apikey: key, 'Content-Type': 'application/json' };
-  if (admin) headers.Authorization = `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`;
-  else if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
-}
-
-async function supabaseRequest(pathname, { method = 'GET', body, token = '', admin = false, prefer = '' } = {}) {
-  const headers = authHeaders({ token, admin });
-  if (prefer) headers.Prefer = prefer;
-  let response;
+async function query(text, values = []) {
+  requireDatabase();
   try {
-    response = await fetch(`${SUPABASE_URL}${pathname}`, {
-      method,
-      headers,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  } catch {
-    throw new ApiError(502, 'اتصال به Supabase برقرار نشد', 'supabase_unreachable');
+    return await pool.query(text, values);
+  } catch (error) {
+    if (error && error.code === '23505') {
+      throw new ApiError(409, 'این ایمیل یا شماره قبلاً ثبت شده است.', 'account_already_exists');
+    }
+    throw error;
   }
-  const text = await response.text();
-  let data = null;
-  if (text) {
-    try { data = JSON.parse(text); } catch { data = { message: text.slice(0, 500) }; }
-  }
-  if (!response.ok) {
-    const message = data && (data.msg || data.message || data.error_description || data.error)
-      || 'درخواست به Supabase ناموفق بود';
-    throw new ApiError(response.status, String(message).slice(0, 500), data && data.code || 'supabase_error');
-  }
-  return { status: response.status, data };
 }
 
-function queryPath(table, query) {
-  const params = new URLSearchParams(query);
-  return `/rest/v1/${table}?${params.toString()}`;
-}
-
-async function database(table, query, options = {}) {
-  return supabaseRequest(queryPath(table, query), { ...options, admin: true });
-}
-
-async function getAppSettings() {
-  const result = await database('app_settings', {
-    select: 'id,app_name,registration_enabled,announcement,sms_provider,sms_config', id: 'eq.1', limit: '1',
+function toEnglishDigits(value) {
+  return String(value || '').replace(/[۰-۹٠-٩]/g, (digit) => {
+    const code = digit.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
   });
-  return Array.isArray(result.data) && result.data[0]
-    ? result.data[0]
-    : { id: 1, app_name: 'روزانه', registration_enabled: true, announcement: '', sms_provider: 'supabase', sms_config: null };
 }
 
-async function getProfile(id) {
-  const result = await database('profiles', {
-    select: 'id,full_name,phone,phone_verified,role,is_active,created_at', id: `eq.${id}`, limit: '1',
-  });
-  return Array.isArray(result.data) ? result.data[0] || null : null;
-}
-
-async function patchProfile(id, patch) {
-  const result = await database('profiles', { id: `eq.${id}` }, {
-    method: 'PATCH', body: patch, prefer: 'return=representation',
-  });
-  return Array.isArray(result.data) ? result.data[0] || null : null;
-}
-
-async function ensureProfile(user) {
-  let profile = await getProfile(user.id);
-  if (!profile) {
-    const metadata = user.user_metadata || {};
-    await supabaseRequest('/rest/v1/profiles', {
-      method: 'POST', admin: true,
-      body: {
-        id: user.id,
-        full_name: String(metadata.full_name || '').slice(0, 80),
-        phone: String(metadata.phone || '').slice(0, 32),
-        phone_verified: false,
-        role: 'user',
-        is_active: true,
-      },
-      prefer: 'resolution=ignore-duplicates,return=minimal',
-    });
-    profile = await getProfile(user.id);
+function normalizeEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ApiError(400, 'ایمیل معتبر وارد کنید.', 'invalid_email');
   }
-
-  if (!profile) throw new ApiError(503, 'پروفایل ساخته نشد؛ فایل supabase/schema.sql را اجرا کنید.', 'profile_missing');
-
-  const patch = {};
-  if (INITIAL_ADMIN_EMAIL && String(user.email || '').trim().toLowerCase() === INITIAL_ADMIN_EMAIL && profile.role !== 'admin') {
-    patch.role = 'admin';
-  }
-  if (user.phone_confirmed_at && user.phone && (!profile.phone_verified || profile.phone !== user.phone)) {
-    patch.phone = user.phone;
-    patch.phone_verified = true;
-  }
-  if (Object.keys(patch).length) profile = (await patchProfile(user.id, patch)) || { ...profile, ...patch };
-  return profile;
+  return email;
 }
 
-function bearer(req) {
-  const header = String(req.headers.authorization || '');
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1] : '';
-}
-
-function verificationState(user) {
-  return {
-    emailConfirmed: Boolean(user.email_confirmed_at || user.confirmed_at),
-    phoneConfirmed: Boolean(user.phone_confirmed_at),
-  };
-}
-
-async function authenticate(req, { verified = false, admin = false } = {}) {
-  const token = bearer(req);
-  if (!token) throw new ApiError(401, 'برای ادامه وارد حساب شوید', 'not_signed_in');
-  const result = await supabaseRequest('/auth/v1/user', { token });
-  const user = result.data;
-  if (!user || !user.id) throw new ApiError(401, 'نشست ورود معتبر نیست', 'invalid_session');
-  const profile = await ensureProfile(user);
-  if (!profile.is_active) throw new ApiError(403, 'دسترسی این حساب توسط مدیر غیرفعال شده است', 'account_disabled');
-  const checks = verificationState(user);
-  if (verified && (!checks.emailConfirmed || !checks.phoneConfirmed)) {
-    throw new ApiError(403, 'برای ادامه ایمیل و شمارهٔ موبایل را تأیید کنید', 'verification_required');
+function normalizeIranPhone(value) {
+  let phone = toEnglishDigits(value).trim().replace(/[\s()-]/g, '');
+  if (/^09\d{9}$/.test(phone)) phone = `+98${phone.slice(1)}`;
+  else if (/^989\d{9}$/.test(phone)) phone = `+${phone}`;
+  if (!/^\+989\d{9}$/.test(phone)) {
+    throw new ApiError(400, 'شمارهٔ همراه ایران را به‌شکل 09xxxxxxxxx وارد کنید.', 'invalid_phone');
   }
-  if (admin && profile.role !== 'admin') throw new ApiError(403, 'این بخش فقط برای مدیران است', 'admin_required');
-  return { token, user, profile, ...checks };
+  return phone;
+}
+
+function normalizeIdentifier(value) {
+  const identifier = String(value || '').trim();
+  if (!identifier) throw new ApiError(400, 'ایمیل یا شمارهٔ همراه را وارد کنید.', 'missing_identifier');
+  if (identifier.includes('@')) return { type: 'email', value: normalizeEmail(identifier) };
+  return { type: 'phone', value: normalizeIranPhone(identifier) };
 }
 
 function takeRateLimit(req, key, max = 8, windowMs = 10 * 60 * 1000) {
@@ -213,23 +147,25 @@ function takeRateLimit(req, key, max = 8, windowMs = 10 * 60 * 1000) {
   if (bucket.count > max) throw new ApiError(429, 'تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.', 'rate_limited');
 }
 
-function smsEncryptionKey() {
-  if (!SUPABASE_SERVICE_ROLE_KEY) throw new ApiError(503, 'کلید سروری Supabase تنظیم نشده است.', 'backend_not_configured');
-  return crypto.createHash('sha256').update('roozaneh-sms-config-v1:').update(SUPABASE_SERVICE_ROLE_KEY).digest();
+function passwordHashKey() {
+  return crypto.createHash('sha256').update('roozaneh-sms-config-v1:').update(APP_ENCRYPTION_KEY).digest();
 }
 
 function encryptSmsConfig(value) {
+  if (APP_ENCRYPTION_KEY.length < 32) {
+    throw new ApiError(503, 'برای ذخیرهٔ امن اطلاعات پنل پیامک، APP_ENCRYPTION_KEY را تنظیم کنید.', 'encryption_key_not_configured');
+  }
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', smsEncryptionKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', passwordHashKey(), iv);
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
   return { v: 1, iv: iv.toString('hex'), tag: cipher.getAuthTag().toString('hex'), data: encrypted.toString('base64') };
 }
 
 function decryptSmsConfig(value) {
-  if (!value || typeof value !== 'object' || !value.v) return {};
+  if (!value || typeof value !== 'object' || !value.v || APP_ENCRYPTION_KEY.length < 32) return {};
   try {
     if (value.v !== 1 || !value.iv || !value.tag || !value.data) throw new Error('invalid payload');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', smsEncryptionKey(), Buffer.from(value.iv, 'hex'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', passwordHashKey(), Buffer.from(value.iv, 'hex'));
     decipher.setAuthTag(Buffer.from(value.tag, 'hex'));
     const decoded = Buffer.concat([
       decipher.update(Buffer.from(value.data, 'base64')),
@@ -246,12 +182,20 @@ function smsProviderReady(provider, config) {
   if (provider === 'sms_ir') return Boolean(config.smsIr && config.smsIr.apiKey && config.smsIr.templateId && config.smsIr.parameterName);
   if (provider === 'meli_payamak') return Boolean(config.meliPayamak && config.meliPayamak.username && config.meliPayamak.password && config.meliPayamak.bodyId);
   if (provider === 'faraz_sms') return Boolean(config.farazSms && config.farazSms.apiKey && config.farazSms.patternCode && config.farazSms.lineNumber && config.farazSms.attributeName);
-  return provider === 'supabase';
+  return false;
+}
+
+async function getAppSettings() {
+  const result = await query('SELECT id, app_name, registration_enabled, announcement, sms_provider, sms_config FROM app_settings WHERE id = 1');
+  return result.rows[0] || {
+    id: 1, app_name: 'روزانه', registration_enabled: true,
+    announcement: '', sms_provider: 'none', sms_config: null,
+  };
 }
 
 function adminSettingsPayload(settings) {
-  const provider = ['supabase', 'sms_ir', 'meli_payamak', 'faraz_sms'].includes(settings.sms_provider)
-    ? settings.sms_provider : 'supabase';
+  const provider = ['none', 'sms_ir', 'meli_payamak', 'faraz_sms'].includes(settings.sms_provider)
+    ? settings.sms_provider : 'none';
   const config = decryptSmsConfig(settings.sms_config);
   const selected = provider === 'sms_ir' ? config.smsIr || {}
     : provider === 'meli_payamak' ? config.meliPayamak || {}
@@ -278,23 +222,16 @@ function adminSettingsPayload(settings) {
   };
 }
 
-function normalizeE164(value) {
-  const phone = String(value || '').trim().replace(/[\s()-]/g, '');
-  if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new ApiError(400, 'شماره را با کد کشور وارد کنید؛ نمونه: +989123456789', 'invalid_phone');
-  return phone;
-}
-
 function iranianSmsNumber(e164) {
   const digits = e164.replace(/\D/g, '');
   if (!digits.startsWith('98') || digits.length !== 12 || digits[2] !== '9') {
     throw new ApiError(400, 'این پنل پیامکی فقط شماره‌های موبایل ایران را پشتیبانی می‌کند.', 'unsupported_sms_phone');
   }
-  const national = `0${digits.slice(2)}`;
-  return { national, mobile: digits.slice(2) };
+  return { national: `0${digits.slice(2)}`, mobile: digits.slice(2) };
 }
 
-function smsCodeHash(userId, phone, code) {
-  return crypto.createHmac('sha256', SUPABASE_SERVICE_ROLE_KEY).update(`${userId}:${phone}:${code}`).digest('hex');
+function smsCodeHash(phone, code) {
+  return crypto.createHmac('sha256', APP_SESSION_SECRET).update(`${phone}:${code}`).digest('hex');
 }
 
 async function sendProviderSms(provider, config, phone, code) {
@@ -308,7 +245,7 @@ async function sendProviderSms(provider, config, phone, code) {
       text = await response.text();
       try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     } catch {
-      throw new ApiError(502, 'ارتباط با پنل پیامکی برقرار نشد؛ تنظیمات API و دسترسی سرور را بررسی کنید.', 'sms_provider_unreachable');
+      throw new ApiError(502, 'ارتباط با پنل پیامکی برقرار نشد؛ کلید و دسترسی سرور را بررسی کنید.', 'sms_provider_unreachable');
     }
     if (!response.ok) throw new ApiError(502, 'پنل پیامکی درخواست را نپذیرفت؛ کلید، قالب و اعتبار پنل را بررسی کنید.', 'sms_provider_rejected');
   };
@@ -341,7 +278,7 @@ async function sendProviderSms(provider, config, phone, code) {
         bodyId: String(settings.bodyId),
       }).toString(),
     });
-    if (!/^\d{16,}$/.test(text.trim())) throw new ApiError(502, 'ارسال پیامک ناموفق بود؛ نام کاربری، کلید API و کد متن پیش‌فرض را بررسی کنید.', 'sms_provider_rejected');
+    if (!/^\d{16,}$/.test(text.trim())) throw new ApiError(502, 'ارسال پیامک ناموفق بود؛ اطلاعات پنل و کد متن پیش‌فرض را بررسی کنید.', 'sms_provider_rejected');
     return;
   }
 
@@ -364,29 +301,271 @@ async function sendProviderSms(provider, config, phone, code) {
     return;
   }
 
-  throw new ApiError(503, 'ارائه‌دهندهٔ پیامک پیکربندی نشده است.', 'sms_provider_not_configured');
+  throw new ApiError(503, 'پنل پیامکی ایرانی در مدیریت تنظیم نشده است.', 'sms_provider_not_configured');
 }
 
-async function authProxy(req, res, endpoint, { method = 'POST', body, token = '' } = {}) {
-  const response = await supabaseRequest(`/auth/v1/${endpoint}`, { method, body, token });
-  sendJson(res, response.status, response.data || {});
+async function hashPassword(password) {
+  if (password.length < 8 || password.length > 256) throw new ApiError(400, 'رمز عبور باید بین ۸ تا ۲۵۶ نویسه باشد.', 'weak_password');
+  const salt = crypto.randomBytes(16);
+  const derived = await scryptAsync(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  return `scrypt$16384$8$1$${salt.toString('base64url')}$${Buffer.from(derived).toString('base64url')}`;
+}
+
+async function verifyPassword(password, stored) {
+  if (!stored || typeof stored !== 'string') return false;
+  const parts = stored.split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt' || parts[1] !== '16384' || parts[2] !== '8' || parts[3] !== '1') return false;
+  try {
+    const salt = Buffer.from(parts[4], 'base64url');
+    const expected = Buffer.from(parts[5], 'base64url');
+    const actual = Buffer.from(await scryptAsync(password, salt, expected.length, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }));
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
+}
+
+function hmac(value) {
+  return crypto.createHmac('sha256', APP_SESSION_SECRET).update(value).digest();
+}
+
+function signAccessToken(userId, sessionId, expiresAt) {
+  requireAuthConfig();
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ sub: userId, sid: sessionId, exp: expiresAt })).toString('base64url');
+  const unsigned = `${header}.${payload}`;
+  return `${unsigned}.${hmac(unsigned).toString('base64url')}`;
+}
+
+function verifyAccessToken(token) {
+  requireAuthConfig();
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) throw new ApiError(401, 'نشست ورود معتبر نیست.', 'invalid_session');
+  const unsigned = `${parts[0]}.${parts[1]}`;
+  const expected = hmac(unsigned);
+  let supplied;
+  try { supplied = Buffer.from(parts[2], 'base64url'); } catch { throw new ApiError(401, 'نشست ورود معتبر نیست.', 'invalid_session'); }
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+    throw new ApiError(401, 'نشست ورود معتبر نیست.', 'invalid_session');
+  }
+  try {
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    if (header.alg !== 'HS256' || !payload.sub || !payload.sid || Number(payload.exp) <= Math.floor(Date.now() / 1000)) {
+      throw new Error('invalid token');
+    }
+    return payload;
+  } catch {
+    throw new ApiError(401, 'نشست ورود معتبر نیست یا منقضی شده است.', 'invalid_session');
+  }
+}
+
+function refreshHash(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
+
+function publicProfile(user) {
+  return {
+    id: user.id,
+    email: user.email || '',
+    emailConfirmed: Boolean(user.email_verified),
+    phone: user.phone || '',
+    phoneConfirmed: Boolean(user.phone_verified),
+    full_name: user.full_name || '',
+    role: user.role || 'user',
+    is_active: user.is_active !== false,
+    created_at: user.created_at || '',
+  };
+}
+
+async function createSession(user, executor = pool) {
+  requireAuthConfig();
+  const sessionId = crypto.randomUUID();
+  const refreshToken = crypto.randomBytes(48).toString('base64url');
+  const expiresAt = Math.floor(Date.now() / 1000) + 15 * 60;
+  const refreshExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await executor.query(
+    'INSERT INTO sessions (id, user_id, refresh_hash, expires_at) VALUES ($1, $2, $3, $4)',
+    [sessionId, user.id, refreshHash(refreshToken), refreshExpiresAt],
+  );
+  return {
+    access_token: signAccessToken(user.id, sessionId, expiresAt),
+    refresh_token: refreshToken,
+    expires_in: 15 * 60,
+    expires_at: expiresAt,
+    token_type: 'bearer',
+    user: { id: user.id, email: user.email || '', phone: user.phone || '' },
+  };
+}
+
+function bearer(req) {
+  const match = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
+  return match ? match[1] : '';
+}
+
+async function authenticate(req, { admin = false } = {}) {
+  const payload = verifyAccessToken(bearer(req));
+  const result = await query(
+    `SELECT u.* FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now()
+     LIMIT 1`,
+    [payload.sid, payload.sub],
+  );
+  const user = result.rows[0];
+  if (!user) throw new ApiError(401, 'نشست ورود معتبر نیست یا منقضی شده است.', 'invalid_session');
+  if (!user.is_active) throw new ApiError(403, 'دسترسی این حساب توسط مدیر غیرفعال شده است.', 'account_disabled');
+  if (admin && user.role !== 'admin') throw new ApiError(403, 'این بخش فقط برای مدیران است.', 'admin_required');
+  return { user, profile: publicProfile(user), sessionId: payload.sid };
+}
+
+async function createPasswordUser({ email = null, phone = null, fullName, passwordHash: encodedPassword, executor = pool }) {
+  const id = crypto.randomUUID();
+  const result = await executor.query(
+    `INSERT INTO users (id, email, phone, password_hash, full_name, role, is_active)
+     VALUES ($1, $2, $3, $4, $5, 'user', true)
+     RETURNING *`,
+    [id, email, phone, encodedPassword, fullName],
+  );
+  return result.rows[0];
+}
+
+function phoneCodeStateMatches(expectedHash, actualHash) {
+  const expected = Buffer.from(String(expectedHash || ''), 'hex');
+  const actual = Buffer.from(String(actualHash || ''), 'hex');
+  return expected.length === actual.length && expected.length > 0 && crypto.timingSafeEqual(expected, actual);
 }
 
 function validUuid(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
+function googleRedirectUri() {
+  if (!APP_BASE_URL) throw new ApiError(503, 'دامنهٔ عمومی برنامه برای Google Login تنظیم نشده است.', 'google_not_configured');
+  try { return new URL('/api/auth/google/callback', APP_BASE_URL).toString(); }
+  catch { throw new ApiError(503, 'APP_BASE_URL معتبر نیست.', 'google_not_configured'); }
+}
+
+function makeOAuthState() {
+  const issuedAt = Date.now().toString();
+  const nonce = crypto.randomBytes(24).toString('base64url');
+  const message = `${issuedAt}.${nonce}`;
+  return `${message}.${hmac(message).toString('base64url')}`;
+}
+
+function validOAuthState(state) {
+  const parts = String(state || '').split('.');
+  if (parts.length !== 3 || !/^\d+$/.test(parts[0]) || Date.now() - Number(parts[0]) > 10 * 60 * 1000) return false;
+  const message = `${parts[0]}.${parts[1]}`;
+  const expected = hmac(message);
+  const supplied = Buffer.from(parts[2], 'base64url');
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+}
+
+function cookieValue(req, name) {
+  const cookies = String(req.headers.cookie || '').split(';');
+  const prefix = `${name}=`;
+  const item = cookies.map((value) => value.trim()).find((value) => value.startsWith(prefix));
+  return item ? decodeURIComponent(item.slice(prefix.length)) : '';
+}
+
+function oauthCookie(state, maxAge = 600) {
+  return `roozaneh_google_state=${encodeURIComponent(state)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+function redirectOAuthError(res, code) {
+  if (!APP_BASE_URL) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end('Google sign-in is not configured.');
+  }
+  const target = new URL('/', APP_BASE_URL);
+  target.hash = new URLSearchParams({ error: code }).toString();
+  res.writeHead(302, { Location: target.toString(), 'Cache-Control': 'no-store', 'Set-Cookie': oauthCookie('', 0) });
+  return res.end();
+}
+
+async function googleUserFromCode(code) {
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams({
+      code,
+      client_id: GOOGLE_CLIENT_ID,
+      client_secret: GOOGLE_CLIENT_SECRET,
+      redirect_uri: googleRedirectUri(),
+      grant_type: 'authorization_code',
+    }).toString(),
+    signal: AbortSignal.timeout(12000),
+  });
+  const tokens = await response.json().catch(() => ({}));
+  if (!response.ok || !tokens.access_token) throw new ApiError(502, 'ورود Google کامل نشد؛ تنظیمات OAuth را بررسی کنید.', 'google_token_exchange_failed');
+  const userResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(12000),
+  });
+  const user = await userResponse.json().catch(() => ({}));
+  if (!userResponse.ok || !user.sub || !user.email || user.email_verified !== true) {
+    throw new ApiError(401, 'Google حساب را تأیید نکرد؛ یک حساب Google معتبر انتخاب کنید.', 'google_identity_invalid');
+  }
+  return {
+    sub: String(user.sub),
+    email: normalizeEmail(user.email),
+    fullName: String(user.name || user.given_name || '').trim().slice(0, 80),
+  };
+}
+
+async function findOrCreateGoogleUser(identity, allowRegistration) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    let found = await client.query('SELECT * FROM users WHERE google_sub = $1 LIMIT 1 FOR UPDATE', [identity.sub]);
+    let user = found.rows[0] || null;
+    if (!user) {
+      found = await client.query('SELECT * FROM users WHERE lower(email) = lower($1) LIMIT 1 FOR UPDATE', [identity.email]);
+      user = found.rows[0] || null;
+    }
+
+    if (user) {
+      if (user.google_sub && user.google_sub !== identity.sub) {
+        throw new ApiError(409, 'این ایمیل به حساب Google دیگری پیوند خورده است.', 'google_account_conflict');
+      }
+      const role = identity.email === INITIAL_ADMIN_EMAIL ? 'admin' : user.role;
+      const updated = await client.query(
+        `UPDATE users SET google_sub = $1, email_verified = true,
+         full_name = CASE WHEN full_name = '' THEN $2 ELSE full_name END,
+         role = $3 WHERE id = $4 RETURNING *`,
+        [identity.sub, identity.fullName, role, user.id],
+      );
+      user = updated.rows[0];
+    } else {
+      if (!allowRegistration) throw new ApiError(403, 'ثبت‌نام کاربران جدید غیرفعال است.', 'registration_closed');
+      const role = identity.email === INITIAL_ADMIN_EMAIL ? 'admin' : 'user';
+      const created = await client.query(
+        `INSERT INTO users (id, email, google_sub, full_name, email_verified, role, is_active)
+         VALUES ($1, $2, $3, $4, true, $5, true) RETURNING *`,
+        [crypto.randomUUID(), identity.email, identity.sub, identity.fullName, role],
+      );
+      user = created.rows[0];
+    }
+    await client.query('COMMIT');
+    return user;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (error && error.code === '23505') throw new ApiError(409, 'این ایمیل قبلاً به حساب دیگری پیوند خورده است.', 'account_already_exists');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function protectLastAdmin(targetId, nextRole, nextActive) {
-  const current = await getProfile(targetId);
-  if (!current) throw new ApiError(404, 'کاربر پیدا نشد', 'user_not_found');
+  const result = await query('SELECT role, is_active FROM users WHERE id = $1 LIMIT 1', [targetId]);
+  const current = result.rows[0];
+  if (!current) throw new ApiError(404, 'کاربر پیدا نشد.', 'user_not_found');
   const willRemoveAdmin = current.role === 'admin' && current.is_active && (nextRole === 'user' || nextActive === false);
   if (!willRemoveAdmin) return;
-  const result = await database('profiles', {
-    select: 'id', role: 'eq.admin', is_active: 'eq.true', id: `neq.${targetId}`,
-  });
-  if (!Array.isArray(result.data) || result.data.length === 0) {
-    throw new ApiError(409, 'آخرین مدیر فعال را نمی‌توان حذف یا غیرفعال کرد', 'last_admin');
-  }
+  const admins = await query("SELECT count(*)::int AS count FROM users WHERE role = 'admin' AND is_active = true");
+  if (admins.rows[0].count <= 1) throw new ApiError(409, 'آخرین مدیر فعال را نمی‌توان حذف یا غیرفعال کرد.', 'last_admin');
 }
 
 async function handleApi(req, res, url) {
@@ -394,196 +573,262 @@ async function handleApi(req, res, url) {
   const method = req.method || 'GET';
 
   if (route === '/api/health' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, configured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_SERVICE_ROLE_KEY) });
+    if (!pool) return sendJson(res, 200, { ok: true, configured: false });
+    try {
+      await query('SELECT 1');
+      return sendJson(res, 200, { ok: true, configured: APP_SESSION_SECRET.length >= 32 });
+    } catch {
+      return sendJson(res, 200, { ok: false, configured: false });
+    }
   }
 
   if (route === '/api/config' && method === 'GET') {
-    if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY || !INITIAL_ADMIN_EMAIL) {
+    const configured = Boolean(pool && APP_SESSION_SECRET.length >= 32 && INITIAL_ADMIN_EMAIL);
+    if (!configured) {
       return sendJson(res, 200, {
         configured: false,
         appName: 'روزانه',
-        error: 'سامانهٔ حساب کاربری هنوز پیکربندی نشده است. مدیر باید کلیدهای Supabase و ایمیل مدیر اولیه را وارد کند.',
+        registrationEnabled: true,
+        googleEnabled: false,
+        error: 'پایگاه‌داده و کلید نشست سرور هنوز کامل تنظیم نشده‌اند. راهنمای SETUP.md را دنبال کنید.',
       });
     }
-    const settings = await getAppSettings();
-    return sendJson(res, 200, {
-      configured: true,
-      appName: settings.app_name || 'روزانه',
-      registrationEnabled: settings.registration_enabled !== false,
-      announcement: settings.announcement || '',
-    });
+    try {
+      const settings = await getAppSettings();
+      return sendJson(res, 200, {
+        configured: true,
+        appName: settings.app_name || 'روزانه',
+        registrationEnabled: settings.registration_enabled !== false,
+        announcement: settings.announcement || '',
+        googleEnabled: GOOGLE_ENABLED,
+        smsConfigured: smsProviderReady(settings.sms_provider, decryptSmsConfig(settings.sms_config)),
+      });
+    } catch {
+      return sendJson(res, 200, {
+        configured: false,
+        appName: 'روزانه',
+        registrationEnabled: true,
+        googleEnabled: false,
+        error: 'ساختار پایگاه‌داده آماده نیست؛ فایل database/schema.sql را روی PostgreSQL اجرا کنید.',
+      });
+    }
+  }
+
+  if (route === '/api/auth/google' && method === 'GET') {
+    requireAuthConfig();
+    if (!GOOGLE_ENABLED) throw new ApiError(503, 'ورود Google هنوز پیکربندی نشده است.', 'google_not_configured');
+    const state = makeOAuthState();
+    const target = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    target.search = new URLSearchParams({
+      client_id: GOOGLE_CLIENT_ID,
+      redirect_uri: googleRedirectUri(),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    }).toString();
+    res.writeHead(302, { Location: target.toString(), 'Cache-Control': 'no-store', 'Set-Cookie': oauthCookie(state) });
+    return res.end();
+  }
+
+  if (route === '/api/auth/google/callback' && method === 'GET') {
+    requireAuthConfig();
+    if (!GOOGLE_ENABLED) return redirectOAuthError(res, 'google_not_configured');
+    const state = String(url.searchParams.get('state') || '');
+    if (!state || state !== cookieValue(req, 'roozaneh_google_state') || !validOAuthState(state)) {
+      return redirectOAuthError(res, 'google_state_invalid');
+    }
+    const providerError = url.searchParams.get('error');
+    if (providerError) return redirectOAuthError(res, 'google_login_cancelled');
+    const code = String(url.searchParams.get('code') || '');
+    if (!code) return redirectOAuthError(res, 'google_code_missing');
+    try {
+      const identity = await googleUserFromCode(code);
+      const settings = await getAppSettings();
+      const user = await findOrCreateGoogleUser(identity, settings.registration_enabled !== false);
+      if (!user.is_active) return redirectOAuthError(res, 'account_disabled');
+      const session = await createSession(user);
+      const target = new URL('/', APP_BASE_URL);
+      target.hash = new URLSearchParams({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+        expires_in: String(session.expires_in),
+        token_type: session.token_type,
+      }).toString();
+      res.writeHead(302, { Location: target.toString(), 'Cache-Control': 'no-store', 'Set-Cookie': oauthCookie('', 0) });
+      return res.end();
+    } catch (error) {
+      const codeName = error instanceof ApiError ? error.code : 'google_login_failed';
+      return redirectOAuthError(res, codeName);
+    }
   }
 
   if (route === '/api/auth/signup' && method === 'POST') {
+    requireAuthConfig();
     takeRateLimit(req, 'signup', 5);
     const settings = await getAppSettings();
-    if (settings.registration_enabled === false) throw new ApiError(403, 'ثبت‌نام جدید موقتاً توسط مدیر بسته شده است', 'registration_closed');
+    if (settings.registration_enabled === false) throw new ApiError(403, 'ثبت‌نام جدید موقتاً توسط مدیر بسته شده است.', 'registration_closed');
     const body = await readJson(req);
-    const email = String(body.email || '').trim().toLowerCase();
-    const password = String(body.password || '');
+    const identifier = normalizeIdentifier(body.identifier);
     const fullName = String(body.full_name || '').trim();
-    const phone = String(body.phone || '').trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, 'ایمیل معتبر وارد کنید', 'invalid_email');
-    if (password.length < 8) throw new ApiError(400, 'رمز عبور باید دست‌کم ۸ نویسه باشد', 'weak_password');
-    if (!fullName || fullName.length > 80) throw new ApiError(400, 'نام باید بین ۱ تا ۸۰ نویسه باشد', 'invalid_name');
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new ApiError(400, 'شماره را با کد کشور وارد کنید؛ نمونه: +989123456789', 'invalid_phone');
-    return authProxy(req, res, 'signup', {
-      body: { email, password, data: { full_name: fullName, phone } },
-    });
-  }
+    if (!fullName || fullName.length > 80) throw new ApiError(400, 'نام باید بین ۱ تا ۸۰ نویسه باشد.', 'invalid_name');
+    const encodedPassword = await hashPassword(String(body.password || ''));
 
-  if (route === '/api/auth/signin' && method === 'POST') {
-    takeRateLimit(req, 'signin', 12);
-    const body = await readJson(req);
-    const email = String(body.email || '').trim().toLowerCase();
-    const password = String(body.password || '');
-    if (!email || !password) throw new ApiError(400, 'ایمیل و رمز عبور را وارد کنید', 'missing_credentials');
-    return authProxy(req, res, 'token?grant_type=password', { body: { email, password } });
-  }
-
-  if (route === '/api/auth/refresh' && method === 'POST') {
-    const body = await readJson(req);
-    const refreshToken = String(body.refresh_token || '');
-    if (!refreshToken) throw new ApiError(400, 'نشست ورود منقضی شده است؛ دوباره وارد شوید', 'missing_refresh_token');
-    return authProxy(req, res, 'token?grant_type=refresh_token', { body: { refresh_token: refreshToken } });
-  }
-
-  if (route === '/api/auth/verify' && method === 'POST') {
-    takeRateLimit(req, 'verify', 10);
-    const body = await readJson(req);
-    if (!['signup', 'invite', 'magiclink', 'recovery', 'email_change', 'email', 'sms', 'phone_change'].includes(body.type)) {
-      throw new ApiError(400, 'نوع تأیید معتبر نیست', 'invalid_verification_type');
+    if (identifier.type === 'email') {
+      const user = await createPasswordUser({ email: identifier.value, fullName, passwordHash: encodedPassword });
+      return sendJson(res, 200, await createSession(user));
     }
-    return authProxy(req, res, 'verify', {
-      body: {
-        type: body.type,
-        ...(body.phone ? { phone: String(body.phone) } : {}),
-        ...(body.email ? { email: String(body.email).trim().toLowerCase() } : {}),
-        ...(body.token ? { token: String(body.token) } : {}),
-        ...(body.token_hash ? { token_hash: String(body.token_hash) } : {}),
-      },
-    });
-  }
 
-  if (route === '/api/auth/resend' && method === 'POST') {
-    takeRateLimit(req, 'resend', 4);
-    const body = await readJson(req);
-    const email = String(body.email || '').trim().toLowerCase();
-    if (!email) throw new ApiError(400, 'ایمیل را وارد کنید', 'invalid_email');
-    return authProxy(req, res, 'resend', { body: { type: 'signup', email } });
-  }
-
-  if (route === '/api/auth/phone/send' && method === 'POST') {
-    const identity = await authenticate(req);
-    if (!identity.emailConfirmed) throw new ApiError(403, 'ابتدا ایمیل خود را تأیید کنید.', 'email_verification_required');
-    takeRateLimit(req, `phone-sms:${identity.user.id}`, 3);
-    const body = await readJson(req);
-    const phone = normalizeE164(body.phone);
-    const settings = await getAppSettings();
-    const provider = settings.sms_provider || 'supabase';
-    if (provider === 'supabase') {
-      return authProxy(req, res, 'user', { method: 'PUT', token: identity.token, body: { phone } });
-    }
+    const existing = await query('SELECT id FROM users WHERE phone = $1 LIMIT 1', [identifier.value]);
+    if (existing.rows.length) throw new ApiError(409, 'این شماره قبلاً ثبت شده است.', 'account_already_exists');
     const config = decryptSmsConfig(settings.sms_config);
+    const provider = settings.sms_provider || 'none';
     if (!smsProviderReady(provider, config)) {
-      throw new ApiError(503, 'تنظیمات پنل پیامکی کامل نیست؛ مدیر باید اطلاعات پنل و قالب کد را در مدیریت ذخیره کند.', 'sms_provider_not_configured');
+      throw new ApiError(503, 'برای ثبت‌نام با شماره، مدیر باید یک پنل پیامکی ایرانی را در تنظیمات مدیریت فعال کند؛ یا با ایمیل ثبت‌نام کنید.', 'sms_provider_not_configured');
     }
-    const existingResult = await database('phone_verifications', {
-      select: 'created_at', user_id: `eq.${identity.user.id}`, limit: '1',
-    });
-    const existing = Array.isArray(existingResult.data) ? existingResult.data[0] : null;
-    if (existing && Date.now() - Date.parse(existing.created_at) < 60 * 1000) {
+    const prior = await query('SELECT created_at FROM phone_verifications WHERE phone = $1 LIMIT 1', [identifier.value]);
+    if (prior.rows[0] && Date.now() - Date.parse(prior.rows[0].created_at) < 60 * 1000) {
       throw new ApiError(429, 'برای ارسال دوبارهٔ کد، یک دقیقه صبر کنید.', 'sms_cooldown');
     }
     const code = String(crypto.randomInt(100000, 1000000));
-    await supabaseRequest('/rest/v1/phone_verifications?on_conflict=user_id', {
-      method: 'POST', admin: true,
-      body: {
-        user_id: identity.user.id,
-        phone,
-        code_hash: smsCodeHash(identity.user.id, phone, code),
-        expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-        attempts: 0,
-        created_at: new Date().toISOString(),
-      },
-      prefer: 'resolution=merge-duplicates,return=minimal',
-    });
+    await query(
+      `INSERT INTO phone_verifications (phone, code_hash, expires_at, attempts, payload, created_at)
+       VALUES ($1, $2, $3, 0, $4::jsonb, now())
+       ON CONFLICT (phone) DO UPDATE SET code_hash = EXCLUDED.code_hash,
+       expires_at = EXCLUDED.expires_at, attempts = 0, payload = EXCLUDED.payload, created_at = now()`,
+      [identifier.value, smsCodeHash(identifier.value, code), new Date(Date.now() + 5 * 60 * 1000), JSON.stringify({ fullName, passwordHash: encodedPassword })],
+    );
     try {
-      await sendProviderSms(provider, config, phone, code);
+      await sendProviderSms(provider, config, identifier.value, code);
     } catch (error) {
-      await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' }).catch(() => {});
+      await query('DELETE FROM phone_verifications WHERE phone = $1', [identifier.value]).catch(() => {});
       throw error;
     }
-    return sendJson(res, 200, { sent: true });
+    return sendJson(res, 200, { requiresPhoneVerification: true, phone: identifier.value });
   }
 
-  if (route === '/api/auth/phone/verify' && method === 'POST') {
-    const identity = await authenticate(req);
-    if (!identity.emailConfirmed) throw new ApiError(403, 'ابتدا ایمیل خود را تأیید کنید.', 'email_verification_required');
+  if (route === '/api/auth/phone/verify-signup' && method === 'POST') {
+    requireAuthConfig();
+    takeRateLimit(req, 'phone-verify', 10);
     const body = await readJson(req);
-    const phone = normalizeE164(body.phone);
-    const code = String(body.token || '').trim();
+    const phone = normalizeIranPhone(body.phone);
+    const code = toEnglishDigits(body.token).trim();
     if (!/^\d{6}$/.test(code)) throw new ApiError(400, 'کد تأیید باید ۶ رقم باشد.', 'invalid_sms_code');
-    const settings = await getAppSettings();
-    const provider = settings.sms_provider || 'supabase';
-    if (provider === 'supabase') {
-      return authProxy(req, res, 'verify', { body: { type: 'phone_change', phone, token: code } });
+    const client = await pool.connect();
+    let user;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query('SELECT * FROM phone_verifications WHERE phone = $1 FOR UPDATE', [phone]);
+      const challenge = result.rows[0];
+      if (!challenge) throw new ApiError(400, 'برای این شماره کد فعالی پیدا نشد؛ ثبت‌نام را دوباره آغاز کنید.', 'sms_challenge_missing');
+      if (Date.parse(challenge.expires_at) <= Date.now()) {
+        await client.query('DELETE FROM phone_verifications WHERE phone = $1', [phone]);
+        await client.query('COMMIT');
+        throw new ApiError(400, 'زمان کد به پایان رسیده است؛ ثبت‌نام را دوباره آغاز کنید.', 'sms_code_expired');
+      }
+      const attempts = Number(challenge.attempts) || 0;
+      if (attempts >= 5) {
+        await client.query('DELETE FROM phone_verifications WHERE phone = $1', [phone]);
+        await client.query('COMMIT');
+        throw new ApiError(429, 'تعداد تلاش‌ها تمام شد؛ ثبت‌نام را دوباره آغاز کنید.', 'sms_attempts_exceeded');
+      }
+      if (!phoneCodeStateMatches(challenge.code_hash, smsCodeHash(phone, code))) {
+        if (attempts + 1 >= 5) await client.query('DELETE FROM phone_verifications WHERE phone = $1', [phone]);
+        else await client.query('UPDATE phone_verifications SET attempts = attempts + 1 WHERE phone = $1', [phone]);
+        await client.query('COMMIT');
+        throw new ApiError(400, attempts + 1 >= 5 ? 'کد نادرست است؛ ثبت‌نام را دوباره آغاز کنید.' : 'کد تأیید نادرست است.', 'invalid_sms_code');
+      }
+      const payload = challenge.payload || {};
+      const duplicate = await client.query('SELECT id FROM users WHERE phone = $1 LIMIT 1', [phone]);
+      if (duplicate.rows.length) throw new ApiError(409, 'این شماره قبلاً ثبت شده است.', 'account_already_exists');
+      const resultUser = await client.query(
+        `INSERT INTO users (id, phone, password_hash, full_name, phone_verified, role, is_active)
+         VALUES ($1, $2, $3, $4, true, 'user', true) RETURNING *`,
+        [crypto.randomUUID(), phone, payload.passwordHash, String(payload.fullName || '').slice(0, 80)],
+      );
+      user = resultUser.rows[0];
+      await client.query('DELETE FROM phone_verifications WHERE phone = $1', [phone]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (error && error.code === '23505') throw new ApiError(409, 'این شماره قبلاً ثبت شده است.', 'account_already_exists');
+      throw error;
+    } finally {
+      client.release();
     }
-    const result = await database('phone_verifications', {
-      select: 'phone,code_hash,expires_at,attempts', user_id: `eq.${identity.user.id}`, limit: '1',
-    });
-    const challenge = Array.isArray(result.data) ? result.data[0] : null;
-    if (!challenge || challenge.phone !== phone) throw new ApiError(400, 'برای این شماره کد فعالی پیدا نشد؛ کد تازه درخواست کنید.', 'sms_challenge_missing');
-    if (Date.parse(challenge.expires_at) <= Date.now()) {
-      await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
-      throw new ApiError(400, 'زمان کد به پایان رسیده است؛ کد تازه درخواست کنید.', 'sms_code_expired');
-    }
-    const attempts = Number(challenge.attempts) || 0;
-    if (attempts >= 5) {
-      await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
-      throw new ApiError(429, 'تعداد تلاش‌ها تمام شد؛ کد تازه درخواست کنید.', 'sms_attempts_exceeded');
-    }
-    const expected = Buffer.from(challenge.code_hash, 'hex');
-    const actual = Buffer.from(smsCodeHash(identity.user.id, phone, code), 'hex');
-    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-      const nextAttempts = attempts + 1;
-      if (nextAttempts >= 5) await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
-      else await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'PATCH', body: { attempts: nextAttempts } });
-      throw new ApiError(400, nextAttempts >= 5 ? 'کد نادرست است؛ کد تازه درخواست کنید.' : 'کد تأیید نادرست است.', 'invalid_sms_code');
-    }
-    await supabaseRequest(`/auth/v1/admin/users/${encodeURIComponent(identity.user.id)}`, {
-      method: 'PUT', admin: true, body: { phone, phone_confirm: true },
-    });
-    await database('phone_verifications', { user_id: `eq.${identity.user.id}` }, { method: 'DELETE' });
-    return sendJson(res, 200, { verified: true });
+    return sendJson(res, 200, await createSession(user));
   }
 
-  if (route === '/api/auth/recover' && method === 'POST') {
-    takeRateLimit(req, 'recover', 4);
+  if (route === '/api/auth/signin' && method === 'POST') {
+    requireAuthConfig();
+    takeRateLimit(req, 'signin', 12);
     const body = await readJson(req);
-    const email = String(body.email || '').trim().toLowerCase();
-    if (!email) throw new ApiError(400, 'ایمیل را وارد کنید', 'invalid_email');
-    return authProxy(req, res, 'recover', { body: { email } });
+    const identifier = normalizeIdentifier(body.identifier);
+    const password = String(body.password || '');
+    if (!password || password.length > 256) throw new ApiError(400, 'ایمیل/شماره و رمز عبور را وارد کنید.', 'missing_credentials');
+    const field = identifier.type === 'email' ? 'lower(email) = lower($1)' : 'phone = $1';
+    const result = await query(`SELECT * FROM users WHERE ${field} LIMIT 1`, [identifier.value]);
+    const user = result.rows[0];
+    if (!user || !await verifyPassword(password, user.password_hash)) {
+      throw new ApiError(401, 'ایمیل یا شماره و رمز عبور درست نیست.', 'invalid_credentials');
+    }
+    if (!user.is_active) throw new ApiError(403, 'دسترسی این حساب توسط مدیر غیرفعال شده است.', 'account_disabled');
+    return sendJson(res, 200, await createSession(user));
   }
 
-  if (route === '/api/auth/user' && (method === 'GET' || method === 'PUT')) {
-    const token = bearer(req);
-    if (!token) throw new ApiError(401, 'برای ادامه وارد حساب شوید', 'not_signed_in');
-    if (method === 'GET') return authProxy(req, res, 'user', { method, token });
+  if (route === '/api/auth/refresh' && method === 'POST') {
+    requireAuthConfig();
     const body = await readJson(req);
-    if (body.phone) {
-      throw new ApiError(400, 'برای تغییر شماره، کد را از مسیر تأیید موبایل درخواست کنید.', 'phone_flow_required');
+    const refreshToken = String(body.refresh_token || '');
+    if (!refreshToken) throw new ApiError(400, 'نشست ورود منقضی شده است؛ دوباره وارد شوید.', 'missing_refresh_token');
+    const client = await pool.connect();
+    let session;
+    const rotatedToken = crypto.randomBytes(48).toString('base64url');
+    const expiresAt = Math.floor(Date.now() / 1000) + 15 * 60;
+    const refreshExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `SELECT s.id AS session_id, u.* FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+         LIMIT 1 FOR UPDATE OF s`,
+        [refreshHash(refreshToken)],
+      );
+      session = result.rows[0];
+      if (!session) throw new ApiError(401, 'نشست ورود منقضی شده است؛ دوباره وارد شوید.', 'invalid_refresh_token');
+      if (!session.is_active) throw new ApiError(403, 'دسترسی این حساب توسط مدیر غیرفعال شده است.', 'account_disabled');
+      await client.query(
+        'UPDATE sessions SET refresh_hash = $1, expires_at = $2 WHERE id = $3',
+        [refreshHash(rotatedToken), refreshExpiresAt, session.session_id],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
-    if (body.password && String(body.password).length >= 8) {
-      return authProxy(req, res, 'user', { method, token, body: { password: String(body.password) } });
-    }
-    throw new ApiError(400, 'درخواست تغییر حساب معتبر نیست', 'invalid_update');
+    return sendJson(res, 200, {
+      access_token: signAccessToken(session.id, session.session_id, expiresAt),
+      refresh_token: rotatedToken,
+      expires_in: 15 * 60,
+      expires_at: expiresAt,
+      token_type: 'bearer',
+      user: { id: session.id, email: session.email || '', phone: session.phone || '' },
+    });
   }
 
   if (route === '/api/auth/logout' && method === 'POST') {
-    const token = bearer(req);
-    if (token) return authProxy(req, res, 'logout', { method, token });
-    return sendJson(res, 204, {});
+    requireDatabase();
+    const body = await readJson(req);
+    const refreshToken = String(body.refresh_token || '');
+    if (refreshToken) {
+      await query('UPDATE sessions SET revoked_at = now() WHERE refresh_hash = $1 AND revoked_at IS NULL', [refreshHash(refreshToken)]);
+    } else if (bearer(req)) {
+      const identity = await authenticate(req);
+      await query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [identity.sessionId]);
+    }
+    return sendJson(res, 200, { signedOut: true });
   }
 
   if (route === '/api/me' && method === 'GET') {
@@ -592,161 +837,158 @@ async function handleApi(req, res, url) {
       user: {
         id: identity.user.id,
         email: identity.user.email || '',
-        emailConfirmed: identity.emailConfirmed,
-        phoneConfirmed: identity.phoneConfirmed,
-        phone: identity.user.phone || identity.profile.phone || '',
+        emailConfirmed: Boolean(identity.user.email_verified),
+        phoneConfirmed: Boolean(identity.user.phone_verified),
+        phone: identity.user.phone || '',
       },
       profile: identity.profile,
     });
   }
 
   if (route === '/api/profile' && method === 'PATCH') {
-    const identity = await authenticate(req, { verified: true });
+    const identity = await authenticate(req);
     const body = await readJson(req);
     const fullName = String(body.full_name || '').trim();
-    if (!fullName || fullName.length > 80) throw new ApiError(400, 'نام باید بین ۱ تا ۸۰ نویسه باشد', 'invalid_name');
-    const profile = await patchProfile(identity.user.id, { full_name: fullName });
-    return sendJson(res, 200, { profile });
+    if (!fullName || fullName.length > 80) throw new ApiError(400, 'نام باید بین ۱ تا ۸۰ نویسه باشد.', 'invalid_name');
+    const result = await query('UPDATE users SET full_name = $1 WHERE id = $2 RETURNING *', [fullName, identity.user.id]);
+    return sendJson(res, 200, { profile: publicProfile(result.rows[0]) });
+  }
+
+  if (route === '/api/auth/user' && method === 'PUT') {
+    const identity = await authenticate(req);
+    const body = await readJson(req);
+    const password = String(body.password || '');
+    const encodedPassword = await hashPassword(password);
+    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [encodedPassword, identity.user.id]);
+    return sendJson(res, 200, { updated: true });
   }
 
   if (route === '/api/state' && method === 'GET') {
-    const identity = await authenticate(req, { verified: true });
-    const result = await database('user_data', {
-      select: 'state,updated_at', user_id: `eq.${identity.user.id}`, limit: '1',
-    });
-    const row = Array.isArray(result.data) ? result.data[0] : null;
+    const identity = await authenticate(req);
+    const result = await query('SELECT state, updated_at FROM user_data WHERE user_id = $1 LIMIT 1', [identity.user.id]);
+    const row = result.rows[0];
     return sendJson(res, 200, { state: row ? row.state : null, updatedAt: row ? row.updated_at : null });
   }
 
   if (route === '/api/state' && method === 'PUT') {
-    const identity = await authenticate(req, { verified: true });
+    const identity = await authenticate(req);
     const body = await readJson(req);
     const state = body.state;
     if (!state || typeof state !== 'object' || state.version !== 1
       || !['projects', 'tasks', 'habits', 'notes', 'goals', 'sessions'].every((key) => Array.isArray(state[key]))) {
-      throw new ApiError(400, 'ساختار دادهٔ برنامه معتبر نیست', 'invalid_state');
+      throw new ApiError(400, 'ساختار دادهٔ برنامه معتبر نیست.', 'invalid_state');
     }
-    const encoded = JSON.stringify(state);
-    if (Buffer.byteLength(encoded, 'utf8') > MAX_BODY_BYTES - 1024) {
-      throw new ApiError(413, 'حجم داده‌ها بیش از حد مجاز است', 'state_too_large');
+    if (Buffer.byteLength(JSON.stringify(state), 'utf8') > MAX_BODY_BYTES - 1024) {
+      throw new ApiError(413, 'حجم داده‌ها بیش از حد مجاز است.', 'state_too_large');
     }
-    await supabaseRequest('/rest/v1/user_data?on_conflict=user_id', {
-      method: 'POST', admin: true,
-      body: { user_id: identity.user.id, state, updated_at: new Date().toISOString() },
-      prefer: 'resolution=merge-duplicates,return=minimal',
-    });
+    await query(
+      `INSERT INTO user_data (user_id, state, updated_at) VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`,
+      [identity.user.id, JSON.stringify(state)],
+    );
     return sendJson(res, 200, { saved: true });
   }
 
   if (route === '/api/admin/users' && method === 'GET') {
-    const identity = await authenticate(req, { verified: true, admin: true });
+    await authenticate(req, { admin: true });
     const page = Math.max(1, Math.min(1000, Number(url.searchParams.get('page')) || 1));
-    const result = await supabaseRequest(`/auth/v1/admin/users?page=${page}&per_page=100`, { admin: true });
-    const users = Array.isArray(result.data && result.data.users) ? result.data.users : [];
-    const ids = users.map((user) => user.id).filter(validUuid);
-    let profiles = [];
-    if (ids.length) {
-      const idFilter = `in.(${ids.join(',')})`;
-      const profileResult = await database('profiles', {
-        select: 'id,full_name,phone,phone_verified,role,is_active,created_at', id: idFilter,
-      });
-      profiles = Array.isArray(profileResult.data) ? profileResult.data : [];
-    }
-    const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
+    const result = await query(
+      `SELECT id, email, phone, email_verified, phone_verified, full_name, role, is_active, created_at
+       FROM users ORDER BY created_at DESC LIMIT 100 OFFSET $1`,
+      [(page - 1) * 100],
+    );
+    const identity = await authenticate(req, { admin: true });
     return sendJson(res, 200, {
       page,
-      users: users.map((user) => {
-        const profile = profileById.get(user.id) || {};
-        return {
-          id: user.id,
-          email: user.email || '',
-          emailConfirmed: Boolean(user.email_confirmed_at || user.confirmed_at),
-          phone: user.phone || profile.phone || '',
-          phoneConfirmed: Boolean(user.phone_confirmed_at),
-          fullName: profile.full_name || (user.user_metadata && user.user_metadata.full_name) || '',
-          role: profile.role || 'user',
-          active: profile.is_active !== false,
-          createdAt: user.created_at || '',
-        };
-      }),
+      users: result.rows.map((user) => ({
+        id: user.id,
+        email: user.email || '',
+        phone: user.phone || '',
+        emailConfirmed: Boolean(user.email_verified),
+        phoneConfirmed: Boolean(user.phone_verified),
+        fullName: user.full_name || '',
+        role: user.role || 'user',
+        active: user.is_active !== false,
+        createdAt: user.created_at || '',
+      })),
       currentUserId: identity.user.id,
     });
   }
 
   const adminUserMatch = route.match(/^\/api\/admin\/users\/([0-9a-f-]+)$/i);
   if (adminUserMatch && method === 'PATCH') {
-    const identity = await authenticate(req, { verified: true, admin: true });
+    const identity = await authenticate(req, { admin: true });
     const id = adminUserMatch[1];
-    if (!validUuid(id)) throw new ApiError(400, 'شناسهٔ کاربر معتبر نیست', 'invalid_user_id');
-    if (id === identity.user.id) throw new ApiError(400, 'مدیریت حساب مدیر جاری از این بخش ممکن نیست', 'self_change_blocked');
+    if (!validUuid(id)) throw new ApiError(400, 'شناسهٔ کاربر معتبر نیست.', 'invalid_user_id');
+    if (id === identity.user.id) throw new ApiError(400, 'مدیریت حساب مدیر جاری از این بخش ممکن نیست.', 'self_change_blocked');
     const body = await readJson(req);
-    const current = await getProfile(id);
-    if (!current) throw new ApiError(404, 'کاربر پیدا نشد', 'user_not_found');
+    const currentResult = await query('SELECT id FROM users WHERE id = $1', [id]);
+    if (!currentResult.rows.length) throw new ApiError(404, 'کاربر پیدا نشد.', 'user_not_found');
     const patch = {};
     if (body.role !== undefined) {
-      if (!['admin', 'user'].includes(body.role)) throw new ApiError(400, 'نقش معتبر نیست', 'invalid_role');
+      if (!['admin', 'user'].includes(body.role)) throw new ApiError(400, 'نقش معتبر نیست.', 'invalid_role');
       patch.role = body.role;
     }
     if (body.active !== undefined) {
-      if (typeof body.active !== 'boolean') throw new ApiError(400, 'وضعیت حساب معتبر نیست', 'invalid_status');
+      if (typeof body.active !== 'boolean') throw new ApiError(400, 'وضعیت حساب معتبر نیست.', 'invalid_status');
       patch.is_active = body.active;
     }
     if (body.full_name !== undefined) {
       const name = String(body.full_name).trim();
-      if (name.length > 80) throw new ApiError(400, 'نام بیش از حد طولانی است', 'invalid_name');
+      if (name.length > 80) throw new ApiError(400, 'نام بیش از حد طولانی است.', 'invalid_name');
       patch.full_name = name;
     }
-    if (!Object.keys(patch).length) throw new ApiError(400, 'تغییری برای ذخیره وجود ندارد', 'empty_update');
+    if (!Object.keys(patch).length) throw new ApiError(400, 'تغییری برای ذخیره وجود ندارد.', 'empty_update');
     await protectLastAdmin(id, patch.role, patch.is_active);
-    const profile = await patchProfile(id, patch);
-    return sendJson(res, 200, { profile });
+    const columns = Object.keys(patch);
+    const values = columns.map((key) => patch[key]);
+    const assignments = columns.map((key, index) => `${key} = $${index + 1}`).join(', ');
+    values.push(id);
+    const result = await query(`UPDATE users SET ${assignments} WHERE id = $${values.length} RETURNING *`, values);
+    return sendJson(res, 200, { profile: publicProfile(result.rows[0]) });
   }
 
   if (adminUserMatch && method === 'DELETE') {
-    const identity = await authenticate(req, { verified: true, admin: true });
+    const identity = await authenticate(req, { admin: true });
     const id = adminUserMatch[1];
-    if (!validUuid(id)) throw new ApiError(400, 'شناسهٔ کاربر معتبر نیست', 'invalid_user_id');
-    if (id === identity.user.id) throw new ApiError(400, 'نمی‌توانید حساب مدیر جاری را از این بخش حذف کنید', 'self_delete_blocked');
-    const current = await getProfile(id);
-    if (!current) throw new ApiError(404, 'کاربر پیدا نشد', 'user_not_found');
+    if (!validUuid(id)) throw new ApiError(400, 'شناسهٔ کاربر معتبر نیست.', 'invalid_user_id');
+    if (id === identity.user.id) throw new ApiError(400, 'نمی‌توانید حساب مدیر جاری را حذف کنید.', 'self_delete_blocked');
     await protectLastAdmin(id, 'user', false);
-    await supabaseRequest(`/auth/v1/admin/users/${id}`, {
-      method: 'DELETE', admin: true, body: { should_soft_delete: false },
-    });
+    const result = await query('DELETE FROM users WHERE id = $1 RETURNING id', [id]);
+    if (!result.rows.length) throw new ApiError(404, 'کاربر پیدا نشد.', 'user_not_found');
     return sendJson(res, 200, { deleted: true });
   }
 
   if (route === '/api/admin/settings' && method === 'GET') {
-    await authenticate(req, { verified: true, admin: true });
-    const settings = await getAppSettings();
-    return sendJson(res, 200, adminSettingsPayload(settings));
+    await authenticate(req, { admin: true });
+    return sendJson(res, 200, adminSettingsPayload(await getAppSettings()));
   }
 
   if (route === '/api/admin/settings' && method === 'PATCH') {
-    await authenticate(req, { verified: true, admin: true });
+    await authenticate(req, { admin: true });
     const body = await readJson(req);
-    const patch = {};
+    const current = await getAppSettings();
+    const updates = {};
     if (body.appName !== undefined) {
       const appName = String(body.appName).trim();
-      if (!appName || appName.length > 40) throw new ApiError(400, 'نام برنامه باید بین ۱ تا ۴۰ نویسه باشد', 'invalid_app_name');
-      patch.app_name = appName;
+      if (!appName || appName.length > 40) throw new ApiError(400, 'نام برنامه باید بین ۱ تا ۴۰ نویسه باشد.', 'invalid_app_name');
+      updates.app_name = appName;
     }
     if (body.registrationEnabled !== undefined) {
-      if (typeof body.registrationEnabled !== 'boolean') throw new ApiError(400, 'وضعیت ثبت‌نام معتبر نیست', 'invalid_registration_status');
-      patch.registration_enabled = body.registrationEnabled;
+      if (typeof body.registrationEnabled !== 'boolean') throw new ApiError(400, 'وضعیت ثبت‌نام معتبر نیست.', 'invalid_registration_status');
+      updates.registration_enabled = body.registrationEnabled;
     }
     if (body.announcement !== undefined) {
       const announcement = String(body.announcement).trim();
-      if (announcement.length > 300) throw new ApiError(400, 'پیام برنامه حداکثر ۳۰۰ نویسه است', 'announcement_too_long');
-      patch.announcement = announcement;
+      if (announcement.length > 300) throw new ApiError(400, 'پیام برنامه حداکثر ۳۰۰ نویسه است.', 'announcement_too_long');
+      updates.announcement = announcement;
     }
     if (body.smsProvider !== undefined || body.smsConfig !== undefined || body.clearSmsCredentials !== undefined) {
-      const settingsNow = await getAppSettings();
-      const provider = body.smsProvider === undefined ? (settingsNow.sms_provider || 'supabase') : String(body.smsProvider);
-      if (!['supabase', 'sms_ir', 'meli_payamak', 'faraz_sms'].includes(provider)) {
+      const provider = body.smsProvider === undefined ? (current.sms_provider || 'none') : String(body.smsProvider);
+      if (!['none', 'sms_ir', 'meli_payamak', 'faraz_sms'].includes(provider)) {
         throw new ApiError(400, 'ارائه‌دهندهٔ پیامک معتبر نیست.', 'invalid_sms_provider');
       }
-      const currentConfig = decryptSmsConfig(settingsNow.sms_config);
+      const config = decryptSmsConfig(current.sms_config);
       const input = body.smsConfig && typeof body.smsConfig === 'object' && !Array.isArray(body.smsConfig) ? body.smsConfig : {};
       const cleanText = (value, label, max, pattern) => {
         const text = String(value || '').trim();
@@ -754,57 +996,51 @@ async function handleApi(req, res, url) {
         return text;
       };
       if (provider === 'sms_ir') {
-        const previous = currentConfig.smsIr || {};
-        const next = { ...previous };
+        const next = { ...(config.smsIr || {}) };
         const apiKey = cleanText(input.apiKey, 'کلید API', 500);
-        if (apiKey) next.apiKey = apiKey;
         const templateId = cleanText(input.templateId, 'شناسهٔ قالب', 12, /^\d+$/);
         const parameterName = cleanText(input.parameterName || 'Code', 'نام متغیر قالب', 40, /^[A-Za-z][A-Za-z0-9_]*$/);
+        if (apiKey) next.apiKey = apiKey;
         if (templateId) next.templateId = templateId;
         next.parameterName = parameterName;
         if (body.clearSmsCredentials === true) delete next.apiKey;
-        currentConfig.smsIr = next;
+        config.smsIr = next;
       } else if (provider === 'meli_payamak') {
-        const previous = currentConfig.meliPayamak || {};
-        const next = { ...previous };
+        const next = { ...(config.meliPayamak || {}) };
         const username = cleanText(input.username, 'نام کاربری', 100);
         const password = cleanText(input.password, 'رمز عبور یا کلید API', 500);
+        const bodyId = cleanText(input.bodyId, 'شناسهٔ متن پیش‌فرض', 12, /^\d+$/);
         if (username) next.username = username;
         if (password) next.password = password;
-        const bodyId = cleanText(input.bodyId, 'شناسهٔ متن پیش‌فرض', 12, /^\d+$/);
         if (bodyId) next.bodyId = bodyId;
-        if (body.clearSmsCredentials === true) {
-          delete next.username;
-          delete next.password;
-        }
-        currentConfig.meliPayamak = next;
+        if (body.clearSmsCredentials === true) { delete next.username; delete next.password; }
+        config.meliPayamak = next;
       } else if (provider === 'faraz_sms') {
-        const previous = currentConfig.farazSms || {};
-        const next = { ...previous };
+        const next = { ...(config.farazSms || {}) };
         const apiKey = cleanText(input.apiKey, 'کلید API', 500);
-        if (apiKey) next.apiKey = apiKey;
         const patternCode = cleanText(input.patternCode, 'کد پترن', 100, /^[A-Za-z0-9_-]+$/);
         const lineNumber = cleanText(input.lineNumber, 'شمارهٔ خط', 30, /^[0-9]+$/);
         const attributeName = cleanText(input.attributeName || 'var1', 'نام متغیر پترن', 40, /^[A-Za-z][A-Za-z0-9_]*$/);
+        if (apiKey) next.apiKey = apiKey;
         if (patternCode) next.patternCode = patternCode;
         if (lineNumber) next.lineNumber = lineNumber;
         next.attributeName = attributeName;
         if (body.clearSmsCredentials === true) delete next.apiKey;
-        currentConfig.farazSms = next;
+        config.farazSms = next;
       }
-      patch.sms_provider = provider;
-      patch.sms_config = encryptSmsConfig(currentConfig);
+      updates.sms_provider = provider;
+      updates.sms_config = encryptSmsConfig(config);
     }
-    if (!Object.keys(patch).length) throw new ApiError(400, 'تغییری برای ذخیره وجود ندارد', 'empty_update');
-    const result = await database('app_settings', { id: 'eq.1' }, {
-      method: 'PATCH', body: patch, prefer: 'return=representation',
-    });
-    const settings = Array.isArray(result.data) ? result.data[0] : null;
-    if (!settings) throw new ApiError(500, 'تنظیمات برنامه ذخیره نشد', 'settings_save_failed');
-    return sendJson(res, 200, adminSettingsPayload(settings));
+    if (!Object.keys(updates).length) throw new ApiError(400, 'تغییری برای ذخیره وجود ندارد.', 'empty_update');
+    const columns = Object.keys(updates);
+    const values = columns.map((key) => updates[key]);
+    const assignments = columns.map((key, index) => `${key} = $${index + 1}`).join(', ');
+    const result = await query(`UPDATE app_settings SET ${assignments}, updated_at = now() WHERE id = 1 RETURNING *`, values);
+    if (!result.rows[0]) throw new ApiError(500, 'تنظیمات برنامه ذخیره نشد.', 'settings_save_failed');
+    return sendJson(res, 200, adminSettingsPayload(result.rows[0]));
   }
 
-  throw new ApiError(404, 'مسیر پیدا نشد', 'not_found');
+  throw new ApiError(404, 'مسیر پیدا نشد.', 'not_found');
 }
 
 function staticFile(req, res, pathname) {
@@ -842,7 +1078,7 @@ function staticFile(req, res, pathname) {
 const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url || '/', 'http://localhost'); } catch {
-    return sendJson(res, 400, { error: 'نشانی درخواست معتبر نیست', code: 'invalid_url' });
+    return sendJson(res, 400, { error: 'نشانی درخواست معتبر نیست.', code: 'invalid_url' });
   }
   if (url.pathname.startsWith('/api/')) {
     try {
@@ -859,3 +1095,12 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Roozaneh server listening on 0.0.0.0:${PORT}`);
 });
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    server.close(() => {
+      if (pool) pool.end().finally(() => process.exit(0));
+      else process.exit(0);
+    });
+  });
+}

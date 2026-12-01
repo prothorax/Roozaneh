@@ -1164,5 +1164,26 @@ body.modal-open { overflow: hidden; }
 }
 .auth-demo .btn { min-height: 46px; border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .auth-demo p { margin-top: 8px; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); line-height: 1.7; }
-.auth-demo .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .demo-announcement { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); }
+
+/* تصمیم ورود: رنگ و وزیرمتن موجود هویت برنامه را نگه می‌دارند؛ فرم تک‌ستونه در موبایل خواناتر است. ENERGY 1 / RHYTHM 1 / MOTION 1. */
+#auth-root button, #auth-root a, #auth-root select, #auth-root label[for] { cursor: pointer; }
+#auth-root input:not([type='checkbox']):not([type='radio']) { cursor: text; }
+#auth-root button:disabled, #auth-root a[aria-disabled='true'] { cursor: not-allowed; }
+#auth-root button:focus-visible, #auth-root a:focus-visible, #auth-root input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.auth-form .field input::placeholder { color: var(--muted); opacity: 1; }
+.auth-form .field input:focus-visible { border-color: var(--accent); background: var(--surface); }
+.auth-links .link-btn { min-height: 44px; padding: 4px 2px; }
+.auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); }
+.auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: var(--border); }
+.auth-google { min-height: 48px; border-color: var(--border); background: var(--surface-2); color: var(--text); }
+.auth-google:hover { background: var(--surface-3); }
+.auth-google:active { transform: scale(0.99); }
+.auth-form .form-hint { line-height: 1.6; }
+@media (max-width: 560px) {
+  .auth-form .field input:not([type='checkbox']) { min-height: 48px; font-size: 16px; }
+  .auth-form .auth-links { gap: 8px 14px; }
+}

@@ -14,7 +14,7 @@ document.addEventListener('change', (event) => {
       panel.hidden = panel.dataset.smsFields !== selected;
     });
     const clearCredentials = document.getElementById('adminSmsClearWrap');
-    if (clearCredentials) clearCredentials.hidden = selected === 'supabase';
+    if (clearCredentials) clearCredentials.hidden = selected === 'none';
   }
 });
 let errorText = '';
@@ -23,12 +23,12 @@ let adminAccountId = '';
 
 function settingsHTML() {
   const settings = data.settings || { appName: 'روزانه', registrationEnabled: true, announcement: '' };
-  const smsProvider = settings.smsProvider || 'supabase';
+  const smsProvider = settings.smsProvider || 'none';
   const smsFields = settings.smsFields || {};
   const smsSaved = settings.smsSaved || {};
   const secretHint = 'برای حفظ مقدار ذخیره‌شده خالی بگذارید';
-  const smsStatus = smsProvider === 'supabase'
-    ? 'ارسال پیامک با تنظیمات Supabase انجام می‌شود'
+  const smsStatus = smsProvider === 'none'
+    ? 'پنل پیامکی تنظیم نشده است'
     : (settings.smsConfigured ? 'پیکربندی کامل' : 'نیازمند تکمیل تنظیمات');
   return `<section class="card"><div class="card-head"><div class="card-title">${icon('settings', 16)} تنظیمات سراسری</div></div>
     <div class="card-body"><div class="form-grid">
@@ -41,12 +41,12 @@ function settingsHTML() {
       <p class="small muted">این پنل‌ها برای شماره‌های ایران هستند. کلیدها در سرور رمزگذاری می‌شوند و دوباره به مرورگر نمایش داده نمی‌شوند؛ پیامک‌های تأیید ممکن است هزینه داشته باشند.</p>
       <div class="form-grid">
         <label class="field full"><span class="field-label">ارائه‌دهندهٔ پیامک</span><select id="adminSmsProvider">
-          <option value="supabase" ${smsProvider === 'supabase' ? 'selected' : ''}>Supabase (ارائه‌دهندهٔ پیامک تنظیم‌شده در Supabase)</option>
+          <option value="none" ${smsProvider === 'none' ? 'selected' : ''}>هیچ پنلی انتخاب نشده</option>
           <option value="sms_ir" ${smsProvider === 'sms_ir' ? 'selected' : ''}>SMS.ir</option>
           <option value="meli_payamak" ${smsProvider === 'meli_payamak' ? 'selected' : ''}>ملی پیامک</option>
           <option value="faraz_sms" ${smsProvider === 'faraz_sms' ? 'selected' : ''}>فراز اس‌ام‌اس</option>
         </select></label>
-        <div class="admin-sms-status full"><span class="chip ${settings.smsConfigured ? 'good' : (smsProvider === 'supabase' ? 'good' : 'warn')}">${smsStatus}</span><span class="small muted">اگر اطلاعات پنل ناقص باشد، ارسال کد انجام نمی‌شود.</span></div>
+        <div class="admin-sms-status full"><span class="chip ${settings.smsConfigured ? 'good' : 'warn'}">${smsStatus}</span><span class="small muted">اگر اطلاعات پنل ناقص باشد، ارسال کد انجام نمی‌شود.</span></div>
         <div class="admin-sms-fields full" data-sms-fields="sms_ir" ${smsProvider === 'sms_ir' ? '' : 'hidden'}>
           <div class="form-grid">
             <label class="field"><span class="field-label">کلید API در SMS.ir</span><input id="adminSmsIrKey" type="password" autocomplete="new-password" placeholder="${smsSaved.apiKey ? secretHint : 'کلید API پنل'}"></label>
@@ -72,7 +72,7 @@ function settingsHTML() {
             <p class="form-hint full">نام متغیر باید با پترن پنل یکسان باشد؛ مستندات: <a href="https://www.farazsms.com/webservice/" target="_blank" rel="noopener noreferrer">راهنمای رسمی فراز اس‌ام‌اس</a></p>
           </div>
         </div>
-        <label id="adminSmsClearWrap" class="toggle admin-toggle full" ${smsProvider === 'supabase' ? 'hidden' : ''}><input id="adminSmsClear" type="checkbox"><span class="track"></span><span class="small">حذف اطلاعات محرمانهٔ ذخیره‌شدهٔ این پنل</span></label>
+        <label id="adminSmsClearWrap" class="toggle admin-toggle full" ${smsProvider === 'none' ? 'hidden' : ''}><input id="adminSmsClear" type="checkbox"><span class="track"></span><span class="small">حذف اطلاعات محرمانهٔ ذخیره‌شدهٔ این پنل</span></label>
       </div>
     </div>
     <div class="row wrap"><button class="btn primary" type="button" data-act="admin:saveSettings">ذخیرهٔ تنظیمات</button><span class="small muted">تنظیمات شخصی و داده‌های خصوصی کاربران تغییر نمی‌کند.</span></div></div></section>`;
@@ -141,7 +141,7 @@ export const admin = {
       const appName = document.getElementById('adminAppName')?.value || '';
       const registrationEnabled = Boolean(document.getElementById('adminRegistration')?.checked);
       const announcement = document.getElementById('adminAnnouncement')?.value || '';
-      const smsProvider = document.getElementById('adminSmsProvider')?.value || 'supabase';
+      const smsProvider = document.getElementById('adminSmsProvider')?.value || 'none';
       const value = (id) => document.getElementById(id)?.value || '';
       const smsConfig = smsProvider === 'sms_ir' ? {
         apiKey: value('adminSmsIrKey'),

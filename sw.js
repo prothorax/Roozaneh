@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roozaneh-shell-v6';
+const CACHE_NAME = 'roozaneh-shell-v7';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
