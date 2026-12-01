@@ -96,6 +96,8 @@ export function isValidIso(iso) {
   if (y < 1900 || y > 2100) return false;
   if (m < 1 || m > 12) return false;
   if (d < 1 || d > 31) return false;
+  const gregorian = new Date(Date.UTC(y, m - 1, d));
+  if (gregorian.getUTCFullYear() !== y || gregorian.getUTCMonth() !== m - 1 || gregorian.getUTCDate() !== d) return false;
   try {
     const j = d2j(g2d(y, m, d));
     return j.jm >= 1 && j.jm <= 12 && j.jd >= 1 && j.jd <= 31;

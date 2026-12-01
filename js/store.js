@@ -144,62 +144,130 @@ function seed() {
   return s;
 }
 
+export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const safeText = (value, fallback = '', maxLength = 500) => {
+  const primitive = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+  const text = primitive ? String(value) : '';
+  return (text || fallback).slice(0, maxLength);
+};
+const safeNumber = (value, min, max, fallback) => {
+  if ((typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && !value.trim())) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.round(Math.max(min, Math.min(max, number))) : fallback;
+};
+const safeTimestamp = (value, fallback) => {
+  if ((typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && !value.trim())) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 && number <= 8640000000000000 ? number : fallback;
+};
+const safeColor = (value, fallback) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+const safeIso = (value) => typeof value === 'string' && isValidIso(value) ? value : '';
+
 function normalize(input) {
   const base = emptyShape();
-  const s = { ...base, ...(input || {}) };
-  s.settings = { ...base.settings, ...((input && input.settings) || {}) };
-  ['projects', 'tasks', 'habits', 'notes', 'goals', 'sessions'].forEach((k) => {
-    if (!Array.isArray(s[k])) s[k] = [];
+  const source = isRecord(input) ? input : {};
+  const s = { ...base };
+  const rawSettings = isRecord(source.settings) ? source.settings : {};
+  const now = Date.now();
+  const today = todayIso();
+  const rows = (key) => Array.isArray(source[key]) ? source[key].filter(isRecord) : [];
+
+  s.version = 1;
+  s.settings = {
+    name: safeText(rawSettings.name, '', 24),
+    theme: ['dark', 'light', 'system'].includes(rawSettings.theme) ? rawSettings.theme : 'dark',
+    accent: ['mint', 'iris', 'amber', 'rose', 'sky'].includes(rawSettings.accent) ? rawSettings.accent : 'mint',
+    weekStart: ['sat', 'sun'].includes(rawSettings.weekStart) ? rawSettings.weekStart : 'sat',
+    pomodoroWork: safeNumber(rawSettings.pomodoroWork, 1, 180, 25),
+    pomodoroBreak: safeNumber(rawSettings.pomodoroBreak, 1, 60, 5),
+    pomodoroLong: safeNumber(rawSettings.pomodoroLong, 1, 90, 15),
+    showDone: rawSettings.showDone !== false,
+  };
+
+  s.tasks = rows('tasks').map((task) => ({
+    id: safeText(task.id, uid('tsk'), 128),
+    title: safeText(task.title, 'بدون عنوان', 500),
+    note: safeText(task.note, '', 10000),
+    status: STATUSES.some((item) => item.key === task.status) ? task.status : (task.done === true ? 'done' : 'todo'),
+    priority: PRIORITIES.some((item) => item.key === task.priority) ? task.priority : 'med',
+    projectId: safeText(task.projectId, '', 128),
+    tags: Array.isArray(task.tags) ? task.tags
+      .filter((tag) => typeof tag === 'string' || typeof tag === 'number')
+      .slice(0, 100).map((tag) => safeText(tag, '', 100)).filter(Boolean) : [],
+    subtasks: Array.isArray(task.subtasks) ? task.subtasks.filter(isRecord).slice(0, 100).map((item) => ({
+      id: safeText(item.id, uid('sub'), 128),
+      title: safeText(item.title, 'زیرکار', 500),
+      done: item.done === true,
+    })) : [],
+    repeat: REPEATS.some((item) => item.key === task.repeat) ? task.repeat : 'none',
+    due: safeIso(task.due),
+    estimate: safeNumber(task.estimate, 0, 1440, 0),
+    createdAt: safeTimestamp(task.createdAt, now),
+    doneAt: task.doneAt == null ? null : safeTimestamp(task.doneAt, null),
+    order: safeNumber(task.order, -1000000, 1000000, 0),
+  }));
+
+  s.habits = rows('habits').map((habit) => {
+    const log = {};
+    if (isRecord(habit.log)) {
+      Object.entries(habit.log).forEach(([date, value]) => {
+        if (isValidIso(date) && date <= today && value) log[date] = 1;
+      });
+    }
+    return {
+      id: safeText(habit.id, uid('hab'), 128),
+      title: safeText(habit.title, 'عادت', 250),
+      icon: safeText(habit.icon, '✅', 16),
+      color: safeColor(habit.color, '#2dd4bf'),
+      target: safeNumber(habit.target, 1, 7, 7),
+      createdAt: safeTimestamp(habit.createdAt, now),
+      log,
+    };
   });
-  s.tasks = s.tasks.map((t) => ({
-    id: t.id || uid('tsk'),
-    title: String(t.title || 'بدون عنوان'),
-    note: String(t.note || ''),
-    status: STATUSES.some((x) => x.key === t.status) ? t.status : (t.done ? 'done' : 'todo'),
-    priority: PRIORITIES.some((x) => x.key === t.priority) ? t.priority : 'med',
-    projectId: t.projectId || '',
-    tags: Array.isArray(t.tags) ? t.tags : [],
-    subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
-    repeat: REPEATS.some((x) => x.key === t.repeat) ? t.repeat : 'none',
-    due: isValidIso(t.due) ? t.due : '',
-    estimate: Number(t.estimate) || 0,
-    createdAt: t.createdAt || Date.now(),
-    doneAt: t.doneAt || null,
-    order: Number(t.order) || 0,
+
+  s.notes = rows('notes').map((note) => ({
+    id: safeText(note.id, uid('not'), 128),
+    title: safeText(note.title, 'بدون عنوان', 500),
+    body: safeText(note.body, '', 50000),
+    pinned: note.pinned === true,
+    color: safeColor(note.color, '#7c9cff'),
+    createdAt: safeTimestamp(note.createdAt, now),
+    updatedAt: safeTimestamp(note.updatedAt, safeTimestamp(note.createdAt, now)),
   }));
-  s.habits = s.habits.map((h) => ({
-    id: h.id || uid('hab'),
-    title: String(h.title || 'عادت'),
-    icon: h.icon || '✅',
-    color: h.color || '#2dd4bf',
-    target: Number(h.target) || 7,
-    createdAt: h.createdAt || Date.now(),
-    log: h.log && typeof h.log === 'object' ? h.log : {},
+
+  s.goals = rows('goals').map((goal) => {
+    const target = safeNumber(goal.target, 1, 1000000, 1);
+    return {
+      id: safeText(goal.id, uid('gol'), 128),
+      title: safeText(goal.title, 'هدف', 500),
+      note: safeText(goal.note, '', 10000),
+      target,
+      progress: safeNumber(goal.progress, 0, target, 0),
+      deadline: safeIso(goal.deadline),
+      createdAt: safeTimestamp(goal.createdAt, now),
+    };
+  });
+
+  s.projects = rows('projects').map((project) => ({
+    id: safeText(project.id, uid('prj'), 128),
+    name: safeText(project.name, 'پروژه', 200),
+    color: safeColor(project.color, '#2dd4bf'),
+    order: safeNumber(project.order, -1000000, 1000000, 0),
   }));
-  s.notes = s.notes.map((n) => ({
-    id: n.id || uid('not'),
-    title: String(n.title || 'بدون عنوان'),
-    body: String(n.body || ''),
-    pinned: !!n.pinned,
-    color: n.color || '#7c9cff',
-    createdAt: n.createdAt || Date.now(),
-    updatedAt: n.updatedAt || n.createdAt || Date.now(),
-  }));
-  s.goals = s.goals.map((g) => ({
-    id: g.id || uid('gol'),
-    title: String(g.title || 'هدف'),
-    note: String(g.note || ''),
-    target: Math.max(1, Number(g.target) || 1),
-    progress: Math.max(0, Number(g.progress) || 0),
-    deadline: isValidIso(g.deadline) ? g.deadline : '',
-    createdAt: g.createdAt || Date.now(),
-  }));
-  s.projects = s.projects.map((p) => ({
-    id: p.id || uid('prj'),
-    name: String(p.name || 'پروژه'),
-    color: p.color || '#2dd4bf',
-    order: Number(p.order) || 0,
-  }));
+
+  const taskIds = new Set(s.tasks.map((task) => task.id));
+  s.sessions = rows('sessions').map((session) => {
+    const taskId = safeText(session.taskId, '', 128);
+    return {
+      id: safeText(session.id, uid('ses'), 128),
+      date: safeIso(session.date),
+      minutes: safeNumber(session.minutes, 0, 1440, 0),
+      taskId: taskIds.has(taskId) ? taskId : '',
+      at: safeTimestamp(session.at, now),
+    };
+  }).filter((session) => session.date);
+  s.updatedAt = safeTimestamp(source.updatedAt, now);
   return s;
 }
 
@@ -233,7 +301,14 @@ export function emit() {
 }
 
 export function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn('ذخیره‌سازی ناموفق بود', e); }
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    console.warn('ذخیره‌سازی ناموفق بود', e);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('roozaneh:storage-error'));
+    return false;
+  }
 }
 
 export function mutate(fn) {
@@ -489,11 +564,17 @@ export function exportJSON() {
 }
 
 export function importJSON(text) {
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object') throw new Error('ساختار فایل معتبر نیست');
+  const content = String(text ?? '');
+  if (content.length > MAX_BACKUP_BYTES) throw new Error('فایل پشتیبان بیش از حد بزرگ است');
+  const parsed = JSON.parse(content);
+  const collections = ['projects', 'tasks', 'habits', 'notes', 'goals', 'sessions'];
+  if (!isRecord(parsed) || parsed.version !== 1 || !collections.every((key) => Array.isArray(parsed[key]))) {
+    throw new Error('ساختار فایل معتبر نیست');
+  }
   state = normalize(parsed);
-  save();
+  const saved = save();
   emit();
+  return saved;
 }
 
 export function resetAll() {

@@ -48,6 +48,46 @@ actions['app:navMore'] = () => {
     },
   });
 };
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  toast('روزانه روی دستگاه نصب شد');
+});
+window.addEventListener('roozaneh:storage-error', () => {
+  toast('ذخیره‌سازی ناموفق بود؛ فضای خالی کنید یا از اطلاعات خروجی پشتیبان بگیرید.', 'error', 5000);
+});
+
+actions['app:install'] = async () => {
+  const installed = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+    || navigator.standalone === true;
+  if (installed) {
+    toast('روزانه از قبل به‌صورت برنامه نصب شده است');
+    return;
+  }
+  if (deferredInstallPrompt) {
+    const prompt = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    await prompt.prompt();
+    const choice = await prompt.userChoice;
+    toast(choice && choice.outcome === 'accepted' ? 'نصب روزانه انجام شد' : 'نصب لغو شد', choice && choice.outcome === 'accepted' ? 'success' : 'warn');
+    return;
+  }
+  const appleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const instructions = appleMobile
+    ? 'در Safari دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ اصلی» را انتخاب کنید.'
+    : 'از منوی مرورگر گزینهٔ «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.';
+  openModal({
+    title: 'نصب روزانه',
+    body: `<p class="confirm-text">${instructions}</p><p class="small muted">پس از نصب، برنامه از صفحهٔ اصلی دستگاه باز می‌شود و بخش‌های ذخیره‌شده را آفلاین هم نمایش می‌دهد.</p>`,
+    footer: '<span class="grow"></span><button class="btn primary" data-close type="button">متوجه شدم</button>',
+  });
+};
+
 actions['app:theme'] = () => {
   const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
   const next = current === 'light' ? 'dark' : 'light';
@@ -122,8 +162,8 @@ function renderTopbar(s, view) {
   const light = document.documentElement.dataset.theme === 'light';
   topbarEl.innerHTML = `
     <div class="topbar-title">
-      <h1>${esc(view.title)}</h1>
-      <p class="topbar-sub">${WEEKDAYS[dayOfWeek(today)]}، ${faDate(today)}</p>
+      <h1 class="sr-only">${esc(view.title)}</h1>
+      ${view.id === 'dashboard' ? '' : `<p class="topbar-sub">${WEEKDAYS[dayOfWeek(today)]}، ${faDate(today)}</p>`}
     </div>
     <div class="topbar-actions">
       <button class="icon-btn" data-act="app:search" aria-label="جست‌وجو">${icon('search', 18)}</button>

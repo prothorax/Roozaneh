@@ -1,7 +1,7 @@
 /* تنظیمات و مدیریت داده */
 import { esc, toFa } from '../util.js';
 import { icon, confirmDialog, toast, progress, applyTheme } from '../ui.js';
-import { getState, updateSettings, exportJSON, importJSON, resetAll, clearAll } from '../store.js';
+import { getState, updateSettings, exportJSON, importJSON, resetAll, clearAll, MAX_BACKUP_BYTES } from '../store.js';
 import { openProjectModal } from '../forms.js';
 
 const ACCENTS = [
@@ -61,13 +61,13 @@ export const settings = {
               <input id="setName" type="text" value="${esc(s.settings.name)}" placeholder="مثلاً: سارا" maxlength="24">
             </div>
           </div>
-          <div class="set-row">
+          <div class="set-row set-row-controls">
             <div class="set-label"><strong>تم برنامه</strong><span>حالت تیره، روشن یا هماهنگ با سیستم</span></div>
             <div class="chips">
               ${THEMES.map((t) => `<label class="chip-radio" data-act="set:theme" data-theme="${t.key}"><input type="radio" name="theme" ${s.settings.theme === t.key ? 'checked' : ''}><span>${t.label}</span></label>`).join('')}
             </div>
           </div>
-          <div class="set-row">
+          <div class="set-row set-row-controls">
             <div class="set-label"><strong>رنگ اصلی</strong><span>رنگ تاکید دکمه‌ها و نمودارها</span></div>
             <div class="swatches">
               ${ACCENTS.map((a) => `<button class="swatch" data-act="set:accent" data-accent="${a.key}" style="--c:${a.color};border:none;background:none;padding:0;cursor:pointer" aria-label="${a.label}">
@@ -110,7 +110,7 @@ export const settings = {
             return `<div class="set-row" style="padding:9px 0">
               <span class="legend-dot" style="background:${esc(p.color)}"></span>
               <div class="set-label"><strong>${esc(p.name)}</strong><span>${toFa(done)} از ${toFa(tasks.length)} کار انجام شده</span></div>
-              <div style="width:70px">${progress(done, tasks.length || 1)}</div>
+              <div class="project-progress">${progress(done, tasks.length || 1)}</div>
               <button class="icon-btn sm plain" data-act="set:editProject" data-id="${esc(p.id)}" aria-label="ویرایش">${icon('edit', 15)}</button>
             </div>`;
           }).join('') : '<p class="small muted" style="padding:8px 0">هنوز پروژه‌ای نساخته‌ای. کارها را دسته‌بندی کن تا تمرکز بهتری داشته باشی.</p>'}
@@ -143,6 +143,10 @@ export const settings = {
       <section class="card">
         <div class="card-head"><div class="card-title">${icon('sparkles', 16)} درباره روزانه</div></div>
         <div class="card-body">
+          <div class="row wrap" style="justify-content:space-between;gap:10px">
+            <div class="set-label"><strong>نصب روی دستگاه</strong><span>برای دسترسی سریع و استفاده آفلاین</span></div>
+            <button class="btn primary sm" data-act="app:install">${icon('download', 15)} نصب برنامه</button>
+          </div>
           <p class="small muted" style="line-height:2">
             روزانه یک دستیار کامل برای مدیریت کارهای روزمره است: کارها با زیرکار و تکرار، پروژه‌ها، برد کانبان،
             تقویم شمسی، عادت‌ها، تایمر تمرکز، یادداشت‌ها، اهداف و گزارش‌ها. همه اطلاعات فقط روی همین دستگاه
@@ -183,17 +187,39 @@ export const settings = {
       file.addEventListener('change', () => {
         const f = file.files && file.files[0];
         if (!f) return;
+        if (f.size > MAX_BACKUP_BYTES) {
+          file.value = '';
+          toast(`حجم فایل پشتیبان نباید بیشتر از ${toFa(MAX_BACKUP_BYTES / (1024 * 1024))} مگابایت باشد`, 'error');
+          return;
+        }
         const reader = new FileReader();
         reader.onload = () => {
           try {
-            importJSON(String(reader.result));
-            toast('داده‌ها بازگردانی شد');
+            const saved = importJSON(String(reader.result));
+            toast(saved ? 'داده‌ها بازگردانی شد' : 'داده‌ها فقط تا زمان بسته شدن برنامه در دسترس‌اند', saved ? 'success' : 'warn', 5000);
           } catch (e) {
             console.error(e);
             toast('فایل معتبر نیست', 'error');
+          } finally {
+            file.value = '';
           }
         };
-        reader.readAsText(f);
+        reader.onerror = () => {
+          file.value = '';
+          console.error(reader.error);
+          toast('خواندن فایل ممکن نشد', 'error');
+        };
+        reader.onabort = () => {
+          file.value = '';
+          toast('خواندن فایل لغو شد', 'warn');
+        };
+        try {
+          reader.readAsText(f);
+        } catch (e) {
+          file.value = '';
+          console.error(e);
+          toast('خواندن فایل ممکن نشد', 'error');
+        }
       });
     }
   },

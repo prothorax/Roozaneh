@@ -1,9 +1,13 @@
-const CACHE_NAME = 'roozaneh-shell-v1';
+const CACHE_NAME = 'roozaneh-shell-v2';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
+  './favicon.png',
+  './apple-touch-icon.png',
+  './icon.svg',
   './assets/css/style.css',
   './js/app.js',
+  './js/register-sw.js',
   './js/forms.js',
   './js/jalali.js',
   './js/parts.js',
@@ -48,15 +52,25 @@ self.addEventListener('fetch', (event) => {
   const scopeUrl = new URL(self.registration.scope);
   if (requestUrl.origin !== scopeUrl.origin || !requestUrl.pathname.startsWith(scopeUrl.pathname)) return;
 
+  const cacheKey = request.mode === 'navigate'
+    ? new URL('./index.html', scopeUrl).href
+    : request;
+  const cachePromise = caches.open(CACHE_NAME);
+  const networkPromise = cachePromise.then((cache) => fetch(request).then(async (response) => {
+    if (response.status === 200) {
+      try { await cache.put(cacheKey, response.clone()); } catch (error) { /* ذخیره‌سازی کش اختیاری است */ }
+    }
+    return response;
+  }));
+
+  event.waitUntil(networkPromise.then(() => undefined).catch(() => undefined));
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE_NAME);
+    const cache = await cachePromise;
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
     try {
-      const response = await fetch(request);
-      if (response.ok) await cache.put(request, response.clone());
-      return response;
+      return await networkPromise;
     } catch {
-      const cached = await cache.match(request);
-      if (cached) return cached;
       if (request.mode === 'navigate') {
         return (await cache.match(new URL('./index.html', scopeUrl).href)) || Response.error();
       }
