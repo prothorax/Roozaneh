@@ -1010,7 +1010,7 @@ body.modal-open { overflow: hidden; }
 
 .cal-day .badge { min-width: 18px; height: 18px; font-size: 10px; }
 
-.habit .habit-strip { padding-inline: 1px; }
+.habit .habit-strip { padding: 3px 1px 4px; }
 
 .legend-dot { flex: 0 0 9px; }
 
