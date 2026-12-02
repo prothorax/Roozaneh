@@ -1,5 +1,6 @@
 /* حساب‌های کاربری داخل خود برنامه: ثبت‌نام، ورود، نشست و مدیریت حساب‌ها */
 import { esc } from './util.js';
+import { assertStrongPassword, PASSWORD_HINT } from './password.js';
 
 const ACCOUNTS_KEY = 'roozaneh.accounts.v1';
 const SESSION_KEY = 'roozaneh.auth.session.v2';
@@ -162,7 +163,7 @@ async function buildAccount({ fullName, identifier, password, role }) {
   if (!name || name.length > 80) throw new Error('نام باید بین ۱ تا ۸۰ نویسه باشد.');
   const parsed = parseIdentifier(identifier);
   const pass = String(password || '');
-  if (pass.length < 8) throw new Error('رمز عبور باید دست‌کم ۸ نویسه باشد.');
+  assertStrongPassword(pass);
   if (pass.length > 256) throw new Error('رمز عبور بیش از حد بلند است.');
 
   const accounts = readAccounts();
@@ -204,7 +205,7 @@ export async function addAccount({ fullName, identifier, password, role }) {
 export async function setAccountPassword(id, password) {
   requireAdmin();
   const pass = String(password || '');
-  if (pass.length < 8) throw new Error('رمز عبور باید دست‌کم ۸ نویسه باشد.');
+  assertStrongPassword(pass);
   if (pass.length > 256) throw new Error('رمز عبور بیش از حد بلند است.');
   const accounts = readAccounts();
   const account = accounts.find((item) => item.id === id);
@@ -222,7 +223,8 @@ async function signIn({ identifier, password }) {
   const account = readAccounts().find((item) => item.identifier === parsed.value);
   if (!account) throw new Error('حسابی با این ایمیل یا شماره پیدا نشد.');
   if (account.active === false) throw new Error('این حساب غیرفعال شده است.');
-  const hash = await hashPassword(String(password || ''), account.salt, account.iterations || PASSWORD_ITERATIONS);
+  if (!password) throw new Error('رمز عبور را وارد کنید.');
+  const hash = await hashPassword(String(password), account.salt, account.iterations || PASSWORD_ITERATIONS);
   if (!equalHash(hash, account.hash)) throw new Error('رمز عبور نادرست است.');
   startSession(account.id);
   return profileOf(account);
@@ -423,7 +425,7 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
   const signinForm = () => `<form class="auth-form" data-form="signin">
     <h2>ورود به حساب</h2>
     ${identifierField()}
-    <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="current-password" required minlength="8" maxlength="256"></label>
+    <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
     <button class="btn primary block" type="submit">ورود</button>
     <div class="auth-links"><button class="link-btn" type="button" data-mode="signup">ساخت حساب تازه</button></div>
   </form>`;
@@ -432,8 +434,8 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
     <h2>ساخت حساب</h2>
     <label class="field"><span class="field-label">نام</span><input type="text" name="full_name" autocomplete="name" required maxlength="80"></label>
     ${identifierField()}
-    <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="256" aria-describedby="authPasswordHint"><span class="form-hint" id="authPasswordHint">رمز عبور باید دست‌کم ۸ نویسه باشد.</span></label>
-    <label class="field"><span class="field-label">تکرار رمز عبور</span><input type="password" name="password_confirm" autocomplete="new-password" required minlength="8" maxlength="256"></label>
+    <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="new-password" required maxlength="256" data-pw-check aria-describedby="authPasswordHint"><span class="form-hint" id="authPasswordHint">${PASSWORD_HINT}</span></label>
+    <label class="field"><span class="field-label">تکرار رمز عبور</span><input type="password" name="password_confirm" autocomplete="new-password" required maxlength="256" data-pw-confirm></label>
     <p class="form-hint">بی‌درنگ وارد برنامه می‌شوید؛ تأیید ایمیل، پیامک یا سرویس بیرونی لازم نیست.</p>
     <button class="btn primary block" type="submit">ثبت‌نام</button>
     <div class="auth-links"><button class="link-btn" type="button" data-mode="signin">قبلاً حساب ساخته‌ام</button></div>

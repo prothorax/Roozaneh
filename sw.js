@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roozaneh-shell-v11';
+const CACHE_NAME = 'roozaneh-shell-v12';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
@@ -14,6 +14,7 @@ const APP_SHELL = [
   './js/forms.js',
   './js/jalali.js',
   './js/parts.js',
+  './js/password.js',
   './js/store.js',
   './js/ui.js',
   './js/util.js',

@@ -6,6 +6,7 @@ import {
   setAccountRole, setAccountActive, removeAccount,
 } from '../auth.js';
 import { emit, deleteAccountStorage, applyAppearanceToAllAccounts } from '../store.js';
+import { PASSWORD_HINT } from '../password.js';
 
 const THEMES = [
   { key: 'dark', label: 'تیره' },
@@ -175,7 +176,8 @@ function usersHTML() {
       <form id="adminAddUser" class="form-grid" autocomplete="off">
         <label class="field"><span class="field-label">نام کاربر</span><input name="full_name" type="text" required maxlength="80"></label>
         <label class="field"><span class="field-label">ایمیل یا شمارهٔ همراه</span><input name="identifier" type="text" required maxlength="254" dir="ltr" autocapitalize="none" spellcheck="false"></label>
-        <label class="field"><span class="field-label">رمز عبور</span><input name="password" type="password" required minlength="8" maxlength="256" dir="ltr" autocomplete="new-password"><span class="form-hint">دست‌کم ۸ نویسه؛ همین رمز را به کاربر بدهید.</span></label>
+        <label class="field"><span class="field-label">رمز عبور</span><input name="password" type="password" required maxlength="256" dir="ltr" autocomplete="new-password" data-pw-check aria-describedby="adminPasswordHint"><span class="form-hint" id="adminPasswordHint">${PASSWORD_HINT} همین رمز را به کاربر بدهید.</span></label>
+        <label class="field"><span class="field-label">تکرار رمز عبور</span><input name="password_confirm" type="password" required maxlength="256" dir="ltr" autocomplete="new-password" data-pw-confirm></label>
         <label class="field"><span class="field-label">نقش</span><select name="role"><option value="user">کاربر</option><option value="admin">مدیر</option></select></label>
         <div style="grid-column:1/-1"><button class="btn primary" type="submit">${icon('plus', 15)} افزودن کاربر</button></div>
       </form>
@@ -275,6 +277,10 @@ export const admin = {
         event.preventDefault();
         const button = form.querySelector('button[type="submit"]');
         const values = Object.fromEntries(new FormData(form).entries());
+        if (values.password !== values.password_confirm) {
+          toast('رمز عبور و تکرار آن یکسان نیستند', 'error', 5000);
+          return;
+        }
         button.disabled = true;
         try {
           await addAccount({ fullName: values.full_name, identifier: values.identifier, password: values.password, role: values.role });
@@ -392,8 +398,8 @@ export const admin = {
       openModal({
         title: 'تغییر رمز عبور',
         body: `<p class="small muted">رمز تازه برای «${esc(label)}»</p>
-          <label class="field"><span class="field-label">رمز عبور تازه</span><input id="adminNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="256" dir="ltr"></label>
-          <label class="field"><span class="field-label">تکرار رمز تازه</span><input id="adminNewPasswordConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="256" dir="ltr"></label>`,
+          <label class="field"><span class="field-label">رمز عبور تازه</span><input id="adminNewPassword" type="password" autocomplete="new-password" maxlength="256" dir="ltr" data-pw-check><span class="form-hint">${PASSWORD_HINT}</span></label>
+          <label class="field"><span class="field-label">تکرار رمز تازه</span><input id="adminNewPasswordConfirm" type="password" autocomplete="new-password" maxlength="256" dir="ltr" data-pw-confirm></label>`,
         footer: '<span class="grow"></span><button class="btn ghost" data-close type="button">انصراف</button><button class="btn primary" data-save type="button">ذخیرهٔ رمز</button>',
         onInit(root, close) {
           root.querySelector('[data-save]').addEventListener('click', async () => {
@@ -404,7 +410,7 @@ export const admin = {
               await setAccountPassword(id, pass);
               close();
               toast('رمز عبور تغییر کرد');
-            } catch (error) { toast(error.message, 'error', 5000); }
+            } catch (error) { toast(error.message, 'error', 6000); }
           });
         },
       });

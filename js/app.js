@@ -5,6 +5,7 @@ import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
 import { getState, subscribe, updateSettings, connectAccount, disconnectAccount, enterDemoMode, setAppearanceDefaults } from './store.js';
 import { getAppSettings, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
 import { applyBrand, brandMark } from './brand.js';
+import { initPasswordMeters } from './password.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -396,4 +397,5 @@ async function startApp() {
 }
 
 subscribe(scheduleRender);
+initPasswordMeters();
 startApp();
