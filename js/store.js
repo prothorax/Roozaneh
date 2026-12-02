@@ -288,6 +288,61 @@ let remoteTimer = null;
 
 let state = load();
 
+/* ظاهر پیش‌فرضی که مدیر برنامه در بخش مدیریت تعیین می‌کند */
+let appearanceDefaults = null;
+
+export function setAppearanceDefaults(settings = {}) {
+  appearanceDefaults = settings && typeof settings === 'object' ? settings : null;
+}
+
+function withAppearanceDefaults(settings, defaults = appearanceDefaults) {
+  if (!defaults) return settings;
+  return {
+    ...settings,
+    theme: defaults.defaultTheme || settings.theme,
+    accent: defaults.defaultAccent || settings.accent,
+    fontFamily: defaults.defaultFontFamily || settings.fontFamily,
+    fontScale: Number(defaults.defaultFontScale) || settings.fontScale,
+    lineSpacing: defaults.defaultLineSpacing || settings.lineSpacing,
+    weekStart: defaults.defaultWeekStart || settings.weekStart,
+    pomodoroWork: Number(defaults.pomodoroWork) || settings.pomodoroWork,
+    pomodoroBreak: Number(defaults.pomodoroBreak) || settings.pomodoroBreak,
+    pomodoroLong: Number(defaults.pomodoroLong) || settings.pomodoroLong,
+  };
+}
+
+export function applyAppearanceToAllAccounts(defaults = appearanceDefaults) {
+  if (!defaults) return 0;
+  const prefix = `${KEY}.account.`;
+  let count = 0;
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && (key.startsWith(prefix) || key === KEY || key === DEMO_KEY)) keys.push(key);
+    }
+    keys.forEach((key) => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+        const next = normalize(parsed);
+        next.settings = withAppearanceDefaults(next.settings, defaults);
+        next.updatedAt = Date.now();
+        localStorage.setItem(key, JSON.stringify(next));
+        count += 1;
+      } catch (error) { console.warn('اعمال ظاهر پیش‌فرض روی یک حساب ممکن نشد', error); }
+    });
+  } catch (error) { console.warn('اعمال ظاهر پیش‌فرض ممکن نشد', error); }
+  if (accountId || demoMode) {
+    state = normalize({ ...state, settings: withAppearanceDefaults(state.settings, defaults) });
+    save();
+    emit();
+  }
+  return count;
+}
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -356,10 +411,18 @@ export function enterDemoMode() {
 
   try {
     const cached = localStorage.getItem(DEMO_KEY);
-    state = cached ? normalize(JSON.parse(cached)) : normalize(seed());
+    if (cached) {
+      state = normalize(JSON.parse(cached));
+    } else {
+      const fresh = seed();
+      fresh.settings = withAppearanceDefaults(fresh.settings);
+      state = normalize(fresh);
+    }
   } catch (error) {
     console.warn('بارگذاری داده‌های آزمایشی ناموفق بود', error);
-    state = normalize(seed());
+    const fresh = seed();
+    fresh.settings = withAppearanceDefaults(fresh.settings);
+    state = normalize(fresh);
   }
   save();
   emit();
@@ -396,7 +459,11 @@ export async function connectAccount(id, sync) {
       localStorage.removeItem(KEY);
     }
   } catch (e) { console.warn('انتقال داده‌های قدیمی ممکن نشد', e); }
-  if (!nextState) nextState = normalize(seed());
+  if (!nextState) {
+    const fresh = seed();
+    fresh.settings = withAppearanceDefaults(fresh.settings);
+    nextState = normalize(fresh);
+  }
 
   state = nextState;
   save();

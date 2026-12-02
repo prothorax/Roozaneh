@@ -8,7 +8,32 @@ const INITIAL_ADMIN_IDENTIFIER = 'mbahadorfar@gmail.com';
 const PASSWORD_ITERATIONS = 150000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-const DEFAULT_SETTINGS = { appName: 'روزانه', registrationEnabled: true, announcement: '' };
+const IMAGE_PATTERN = /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
+const MAX_IMAGE_CHARS = 700 * 1024;
+const THEME_KEYS = ['dark', 'light', 'system'];
+const ACCENT_KEYS = ['mint', 'iris', 'amber', 'rose', 'sky'];
+const FONT_FAMILY_KEYS = ['vazirmatn', 'system'];
+const FONT_SCALE_VALUES = [0.9, 1, 1.1, 1.2];
+const LINE_SPACING_KEYS = ['compact', 'normal', 'relaxed'];
+const WEEK_START_KEYS = ['sat', 'sun'];
+const DEFAULT_SETTINGS = {
+  appName: 'روزانه',
+  tagline: 'برنامه‌ریزی روزمره، کنار دست شما',
+  brandText: 'روز',
+  logoImage: '',
+  iconImage: '',
+  registrationEnabled: true,
+  announcement: '',
+  defaultTheme: 'dark',
+  defaultAccent: 'mint',
+  defaultFontFamily: 'vazirmatn',
+  defaultFontScale: 1,
+  defaultLineSpacing: 'normal',
+  defaultWeekStart: 'sat',
+  pomodoroWork: 25,
+  pomodoroBreak: 5,
+  pomodoroLong: 15,
+};
 const encoder = new TextEncoder();
 
 function readSession() {
@@ -132,8 +157,7 @@ export async function signOut() { clearSession(); }
 
 /* ---------------- ثبت‌نام و ورود ---------------- */
 
-async function createAccount({ fullName, identifier, password }) {
-  if (settings.registrationEnabled === false) throw new Error('ثبت‌نام کاربران جدید در تنظیمات بسته شده است.');
+async function buildAccount({ fullName, identifier, password, role }) {
   const name = String(fullName || '').trim();
   if (!name || name.length > 80) throw new Error('نام باید بین ۱ تا ۸۰ نویسه باشد.');
   const parsed = parseIdentifier(identifier);
@@ -146,6 +170,7 @@ async function createAccount({ fullName, identifier, password }) {
 
   const salt = randomSalt();
   const hash = await hashPassword(pass, salt, PASSWORD_ITERATIONS);
+  const automaticRole = accounts.length === 0 || parsed.value === INITIAL_ADMIN_IDENTIFIER ? 'admin' : 'user';
   const account = {
     id: `usr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
     fullName: name,
@@ -154,14 +179,42 @@ async function createAccount({ fullName, identifier, password }) {
     salt,
     hash,
     iterations: PASSWORD_ITERATIONS,
-    role: accounts.length === 0 || parsed.value === INITIAL_ADMIN_IDENTIFIER ? 'admin' : 'user',
+    role: role === 'admin' || role === 'user' ? role : automaticRole,
     active: true,
     createdAt: Date.now(),
   };
   accounts.push(account);
   writeAccounts(accounts);
+  return account;
+}
+
+async function createAccount({ fullName, identifier, password }) {
+  if (settings.registrationEnabled === false) throw new Error('ثبت‌نام کاربران جدید در تنظیمات بسته شده است.');
+  const account = await buildAccount({ fullName, identifier, password, role: 'auto' });
   startSession(account.id);
   return profileOf(account);
+}
+
+export async function addAccount({ fullName, identifier, password, role }) {
+  requireAdmin();
+  const account = await buildAccount({ fullName, identifier, password, role });
+  return profileOf(account);
+}
+
+export async function setAccountPassword(id, password) {
+  requireAdmin();
+  const pass = String(password || '');
+  if (pass.length < 8) throw new Error('رمز عبور باید دست‌کم ۸ نویسه باشد.');
+  if (pass.length > 256) throw new Error('رمز عبور بیش از حد بلند است.');
+  const accounts = readAccounts();
+  const account = accounts.find((item) => item.id === id);
+  if (!account) throw new Error('حساب پیدا نشد.');
+  const salt = randomSalt();
+  account.salt = salt;
+  account.iterations = PASSWORD_ITERATIONS;
+  account.hash = await hashPassword(pass, salt, PASSWORD_ITERATIONS);
+  writeAccounts(accounts);
+  return true;
 }
 
 async function signIn({ identifier, password }) {
@@ -202,12 +255,40 @@ function readSettings() {
   return { ...DEFAULT_SETTINGS };
 }
 
+function cleanText(value, maxLength, fallback = '') {
+  const text = typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+  return text || fallback;
+}
+
+function cleanImage(value) {
+  return typeof value === 'string' && value.length <= MAX_IMAGE_CHARS && IMAGE_PATTERN.test(value) ? value : '';
+}
+
+function cleanNumber(value, min, max, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.round(Math.min(max, Math.max(min, number)));
+}
+
 function normalizeSettings(source) {
-  const appName = typeof source.appName === 'string' ? source.appName.trim().slice(0, 40) : '';
+  const input = source && typeof source === 'object' ? source : {};
   return {
-    appName: appName || DEFAULT_SETTINGS.appName,
-    registrationEnabled: source.registrationEnabled !== false,
-    announcement: typeof source.announcement === 'string' ? source.announcement.slice(0, 300) : '',
+    appName: cleanText(input.appName, 40, DEFAULT_SETTINGS.appName),
+    tagline: cleanText(input.tagline, 80, DEFAULT_SETTINGS.tagline),
+    brandText: cleanText(input.brandText, 4, DEFAULT_SETTINGS.brandText),
+    logoImage: cleanImage(input.logoImage),
+    iconImage: cleanImage(input.iconImage),
+    registrationEnabled: input.registrationEnabled !== false,
+    announcement: typeof input.announcement === 'string' ? input.announcement.slice(0, 300) : '',
+    defaultTheme: THEME_KEYS.includes(input.defaultTheme) ? input.defaultTheme : DEFAULT_SETTINGS.defaultTheme,
+    defaultAccent: ACCENT_KEYS.includes(input.defaultAccent) ? input.defaultAccent : DEFAULT_SETTINGS.defaultAccent,
+    defaultFontFamily: FONT_FAMILY_KEYS.includes(input.defaultFontFamily) ? input.defaultFontFamily : DEFAULT_SETTINGS.defaultFontFamily,
+    defaultFontScale: FONT_SCALE_VALUES.includes(Number(input.defaultFontScale)) ? Number(input.defaultFontScale) : DEFAULT_SETTINGS.defaultFontScale,
+    defaultLineSpacing: LINE_SPACING_KEYS.includes(input.defaultLineSpacing) ? input.defaultLineSpacing : DEFAULT_SETTINGS.defaultLineSpacing,
+    defaultWeekStart: WEEK_START_KEYS.includes(input.defaultWeekStart) ? input.defaultWeekStart : DEFAULT_SETTINGS.defaultWeekStart,
+    pomodoroWork: cleanNumber(input.pomodoroWork, 1, 180, DEFAULT_SETTINGS.pomodoroWork),
+    pomodoroBreak: cleanNumber(input.pomodoroBreak, 1, 60, DEFAULT_SETTINGS.pomodoroBreak),
+    pomodoroLong: cleanNumber(input.pomodoroLong, 1, 90, DEFAULT_SETTINGS.pomodoroLong),
   };
 }
 
@@ -280,9 +361,12 @@ export function removeAccount(id) {
 
 /* ---------------- صفحهٔ ورود و ثبت‌نام ---------------- */
 
-function authShell(appName, message = '') {
+function authShell(message = '') {
+  const mark = settings.logoImage
+    ? `<img class="brand-image" src="${esc(settings.logoImage)}" alt="">`
+    : esc(settings.brandText);
   return `<main class="auth-shell"><section class="auth-card" aria-labelledby="authTitle">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">روز</span><div><h1 id="authTitle">${esc(appName || 'روزانه')}</h1><p>برنامه‌ریزی روزمره، کنار دست شما</p></div></div>
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">${mark}</span><div><h1 id="authTitle">${esc(settings.appName)}</h1><p>${esc(settings.tagline)}</p></div></div>
     <div class="auth-message" data-auth-message role="status" aria-live="polite">${message ? esc(message) : ''}</div>
     <div data-auth-form></div>
     <section class="auth-demo" aria-label="ورود آزمایشی">
@@ -292,9 +376,8 @@ function authShell(appName, message = '') {
   </section><p class="auth-footnote">حساب‌ها روی همین دستگاه ساخته می‌شوند و به هیچ سرویس بیرونی وصل نیستند.</p></main>`;
 }
 
-export function mountAuthScreen(root, { config, onAuthenticated, onDemo } = {}) {
-  const appName = config && config.appName || 'روزانه';
-  root.innerHTML = authShell(appName);
+export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
+  root.innerHTML = authShell();
   root.hidden = false;
   const formRoot = root.querySelector('[data-auth-form]');
   const messageEl = root.querySelector('[data-auth-message]');

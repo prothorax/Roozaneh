@@ -1187,3 +1187,22 @@ body.modal-open { overflow: hidden; }
   .auth-form .field input:not([type='checkbox']) { min-height: 48px; font-size: 16px; }
   .auth-form .auth-links { gap: 8px 14px; }
 }
+
+
+/* نشان و رسانهٔ برنامه در بخش مدیریت */
+.brand-image { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.auth-brand .brand-mark { overflow: hidden; }
+.admin-media-row { display: flex; flex-direction: column; gap: 12px; margin: 16px 0; }
+.admin-media { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.admin-media .grow { flex: 1 1 160px; min-width: 0; }
+.admin-media-preview {
+  width: 56px; height: 56px; flex: 0 0 56px;
+  display: grid; place-items: center; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 17px;
+  background: var(--surface-2); color: var(--text);
+  font-weight: 800; font-size: calc(15px * var(--font-scale, 1));
+}
+.admin-media-preview.round { border-radius: 50%; }
+.admin-media-preview img { width: 100%; height: 100%; object-fit: cover; }
+.admin-media p { margin: 2px 0 0; }
+.admin-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

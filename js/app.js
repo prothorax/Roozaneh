@@ -2,8 +2,9 @@
 import { esc, toFa, pct } from './util.js';
 import { icon, closeModal, progress, toast, applyTheme, openModal } from './ui.js';
 import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
-import { getState, subscribe, updateSettings, connectAccount, disconnectAccount, enterDemoMode } from './store.js';
+import { getState, subscribe, updateSettings, connectAccount, disconnectAccount, enterDemoMode, setAppearanceDefaults } from './store.js';
 import { getAppSettings, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
+import { applyBrand, brandMark } from './brand.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -145,8 +146,8 @@ function renderSidebar(s, activeId) {
 
   sidebarEl.innerHTML = `
     <div class="brand">
-      <div class="brand-mark">${icon('rocket', 22)}</div>
-      <div class="brand-text"><strong>${esc(appConfig.appName || 'روزانه')}</strong><span>دستیار کارهای روزمره</span></div>
+      <div class="brand-mark">${brandMark(appConfig)}</div>
+      <div class="brand-text"><strong>${esc(appConfig.appName || 'روزانه')}</strong><span>${esc(appConfig.tagline || 'دستیار کارهای روزمره')}</span></div>
     </div>
     <nav class="nav" aria-label="بخش‌ها">
       ${availableViews().map((v) => {
@@ -318,7 +319,8 @@ window.addEventListener('roozaneh:profile-updated', (event) => {
 window.addEventListener('roozaneh:config-updated', (event) => {
   if (!event.detail) return;
   appConfig = { ...appConfig, ...event.detail, configured: true };
-  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  setAppearanceDefaults(appConfig);
+  applyBrand(appConfig);
   render();
 });
 
@@ -336,7 +338,7 @@ async function onAuthenticated(profile) {
   appReady = true;
   authRoot.hidden = true;
   appRoot.hidden = false;
-  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  applyBrand(appConfig);
   render();
 }
 
@@ -362,7 +364,7 @@ function showAuthScreen(message = '') {
   disconnectAccount();
   appRoot.hidden = true;
   authRoot.hidden = false;
-  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  applyBrand(appConfig);
   authController = mountAuthScreen(authRoot, {
     config: appConfig,
     onAuthenticated,
@@ -376,7 +378,8 @@ async function startApp() {
   appRoot.hidden = true;
   authRoot.hidden = false;
   appConfig = { ...getAppSettings(), configured: true };
-  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
+  setAppearanceDefaults(appConfig);
+  applyBrand(appConfig);
   authController = mountAuthScreen(authRoot, {
     config: appConfig,
     onAuthenticated,
