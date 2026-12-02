@@ -149,7 +149,6 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
   const messageEl = root.querySelector('[data-auth-message]');
   let busy = false;
   let mode = 'signin';
-  let pendingSignup = null;
 
   const showMessage = (text, type = 'info') => {
     messageEl.textContent = text || '';
@@ -206,25 +205,16 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
         ${googleButton()}
       </form>`;
     } else if (mode === 'signup') {
-      const draftName = pendingSignup ? pendingSignup.full_name : '';
-      const draftIdentifier = pendingSignup ? pendingSignup.identifier : '';
       formRoot.innerHTML = `<form class="auth-form" data-form="signup">
         <h2>ساخت حساب</h2>
-        <label class="field"><span class="field-label">نام</span><input type="text" name="full_name" autocomplete="name" required maxlength="80" value="${esc(draftName)}"></label>
-        ${identifierField(draftIdentifier)}
+        <label class="field"><span class="field-label">نام</span><input type="text" name="full_name" autocomplete="name" required maxlength="80"></label>
+        ${identifierField()}
         <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="256" aria-describedby="authPasswordHint"><span class="form-hint" id="authPasswordHint">رمز عبور باید دست‌کم ۸ نویسه باشد.</span></label>
         <label class="field"><span class="field-label">تکرار رمز عبور</span><input type="password" name="password_confirm" autocomplete="new-password" required minlength="8" maxlength="256"></label>
+        <p class="form-hint">پس از ثبت‌نام مستقیم وارد برنامه می‌شوید؛ تأیید ایمیل یا شماره لازم نیست.</p>
         <button class="btn primary block" type="submit">ثبت‌نام</button>
-        <div class="auth-links"><button class="link-btn" type="button" data-mode="signin">قبلاً حساب ساخته‌ام</button>${pendingSignup ? '<button class="link-btn" type="button" data-mode="phone-signup">بازگشت به کد پیامکی</button>' : ''}</div>
+        <div class="auth-links"><button class="link-btn" type="button" data-mode="signin">قبلاً حساب ساخته‌ام</button></div>
         ${googleButton()}
-      </form>`;
-    } else if (mode === 'phone-signup') {
-      formRoot.innerHTML = `<form class="auth-form" data-form="phone-signup">
-        <h2>تأیید شمارهٔ همراه</h2>
-        <p class="small muted">کد ارسال‌شده به <b dir="ltr">${esc(pendingSignup && pendingSignup.identifier || '')}</b> را وارد کنید. کد تا ۵ دقیقه اعتبار دارد.</p>
-        <label class="field"><span class="field-label">کد پیامکی</span><input type="text" name="token" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9۰-۹٠-٩]{6}" maxlength="6" required aria-describedby="authCodeHint"><span class="form-hint" id="authCodeHint">کد ۶ رقمی پیامک‌شده را وارد کنید.</span></label>
-        <button class="btn primary block" type="submit">تأیید و ورود</button>
-        <div class="auth-links"><button class="link-btn" type="button" data-action="resend-phone-signup">ارسال دوبارهٔ کد</button><button class="link-btn" type="button" data-mode="signup">بازگشت به ثبت‌نام</button></div>
       </form>`;
     }
   };
@@ -256,15 +246,10 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
     const action = actionButton.dataset.action;
     try {
       setBusy(actionButton, true);
-      if (action === 'resend-phone-signup') {
-        if (!pendingSignup) throw new Error('اطلاعات ثبت‌نام پیدا نشد؛ ثبت‌نام را دوباره آغاز کنید.');
-        await apiRequest('/api/auth/signup', { method: 'POST', auth: false, body: pendingSignup });
-        showMessage('کد تازه پیامک شد. اگر کد قبلی هنوز معتبر است، همان را هم می‌توانید وارد کنید.', 'success');
-      } else if (action === 'signout') {
+      if (action === 'signout') {
         await signOut();
         if (typeof onSignedOut === 'function') onSignedOut();
         initialProfile = null;
-        pendingSignup = null;
         switchMode('signin', 'از حساب خارج شدید.');
       }
     } catch (error) {
@@ -284,34 +269,20 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
       const values = Object.fromEntries(new FormData(form).entries());
       if (form.dataset.form === 'signup') {
         if (values.password !== values.password_confirm) throw new Error('رمز عبور و تکرار آن یکسان نیستند.');
-        pendingSignup = {
-          full_name: values.full_name.trim(),
-          identifier: values.identifier.trim(),
-          password: values.password,
-        };
-        const result = await apiRequest('/api/auth/signup', { method: 'POST', auth: false, body: pendingSignup });
-        if (result.requiresPhoneVerification) {
-          pendingSignup.identifier = result.phone || pendingSignup.identifier;
-          mode = 'phone-signup';
-          showMessage('کد تأیید به شمارهٔ همراه فرستاده شد.', 'success');
-          draw();
-        } else {
-          pendingSignup = null;
-          await completeLogin(result);
-        }
+        const result = await apiRequest('/api/auth/signup', {
+          method: 'POST', auth: false,
+          body: {
+            full_name: values.full_name.trim(),
+            identifier: values.identifier.trim(),
+            password: values.password,
+          },
+        });
+        await completeLogin(result);
       } else if (form.dataset.form === 'signin') {
         const result = await apiRequest('/api/auth/signin', {
           method: 'POST', auth: false,
           body: { identifier: values.identifier.trim(), password: values.password },
         });
-        await completeLogin(result);
-      } else if (form.dataset.form === 'phone-signup') {
-        if (!pendingSignup) throw new Error('اطلاعات ثبت‌نام منقضی شده است؛ ثبت‌نام را دوباره آغاز کنید.');
-        const result = await apiRequest('/api/auth/phone/verify-signup', {
-          method: 'POST', auth: false,
-          body: { phone: pendingSignup.identifier, token: values.token.trim() },
-        });
-        pendingSignup = null;
         await completeLogin(result);
       }
     } catch (error) {

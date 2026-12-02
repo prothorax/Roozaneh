@@ -37,8 +37,8 @@ function settingsHTML() {
       <label class="field full"><span class="field-label">پیام عمومی برای کاربران</span><textarea id="adminAnnouncement" rows="3" maxlength="300">${esc(settings.announcement || '')}</textarea></label>
     </div>
     <div class="admin-sms-settings">
-      <h3>پنل پیامکی و تأیید موبایل</h3>
-      <p class="small muted">این پنل‌ها برای شماره‌های ایران هستند. کلیدها در سرور رمزگذاری می‌شوند و دوباره به مرورگر نمایش داده نمی‌شوند؛ پیامک‌های تأیید ممکن است هزینه داشته باشند.</p>
+      <h3>تنظیمات پنل پیامکی</h3>
+      <p class="small muted">ثبت‌نام و استفاده از حساب به پیامک تأیید نیاز ندارد. اطلاعات پنل در سرور رمزگذاری می‌شوند و در حال حاضر برای ثبت‌نام یا ورود استفاده نمی‌شوند.</p>
       <div class="form-grid">
         <label class="field full"><span class="field-label">ارائه‌دهندهٔ پیامک</span><select id="adminSmsProvider">
           <option value="none" ${smsProvider === 'none' ? 'selected' : ''}>هیچ پنلی انتخاب نشده</option>
@@ -46,7 +46,7 @@ function settingsHTML() {
           <option value="meli_payamak" ${smsProvider === 'meli_payamak' ? 'selected' : ''}>ملی پیامک</option>
           <option value="faraz_sms" ${smsProvider === 'faraz_sms' ? 'selected' : ''}>فراز اس‌ام‌اس</option>
         </select></label>
-        <div class="admin-sms-status full"><span class="chip ${settings.smsConfigured ? 'good' : 'warn'}">${smsStatus}</span><span class="small muted">اگر اطلاعات پنل ناقص باشد، ارسال کد انجام نمی‌شود.</span></div>
+        <div class="admin-sms-status full"><span class="chip ${settings.smsConfigured ? 'good' : 'warn'}">${smsStatus}</span><span class="small muted">ثبت‌نام و ورود با شماره به این پنل وابسته نیست.</span></div>
         <div class="admin-sms-fields full" data-sms-fields="sms_ir" ${smsProvider === 'sms_ir' ? '' : 'hidden'}>
           <div class="form-grid">
             <label class="field"><span class="field-label">کلید API در SMS.ir</span><input id="adminSmsIrKey" type="password" autocomplete="new-password" placeholder="${smsSaved.apiKey ? secretHint : 'کلید API پنل'}"></label>

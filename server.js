@@ -421,13 +421,20 @@ async function authenticate(req, { admin = false } = {}) {
 
 async function createPasswordUser({ email = null, phone = null, fullName, passwordHash: encodedPassword, executor = pool }) {
   const id = crypto.randomUUID();
-  const result = await executor.query(
-    `INSERT INTO users (id, email, phone, password_hash, full_name, role, is_active)
-     VALUES ($1, $2, $3, $4, $5, 'user', true)
-     RETURNING *`,
-    [id, email, phone, encodedPassword, fullName],
-  );
-  return result.rows[0];
+  try {
+    const result = await executor.query(
+      `INSERT INTO users (id, email, phone, password_hash, full_name, role, is_active)
+       VALUES ($1, $2, $3, $4, $5, 'user', true)
+       RETURNING *`,
+      [id, email, phone, encodedPassword, fullName],
+    );
+    return result.rows[0];
+  } catch (error) {
+    if (error && error.code === '23505') {
+      throw new ApiError(409, 'این ایمیل یا شماره قبلاً ثبت شده است.', 'account_already_exists');
+    }
+    throw error;
+  }
 }
 
 function phoneCodeStateMatches(expectedHash, actualHash) {
@@ -681,30 +688,8 @@ async function handleApi(req, res, url) {
 
     const existing = await query('SELECT id FROM users WHERE phone = $1 LIMIT 1', [identifier.value]);
     if (existing.rows.length) throw new ApiError(409, 'این شماره قبلاً ثبت شده است.', 'account_already_exists');
-    const config = decryptSmsConfig(settings.sms_config);
-    const provider = settings.sms_provider || 'none';
-    if (!smsProviderReady(provider, config)) {
-      throw new ApiError(503, 'برای ثبت‌نام با شماره، مدیر باید یک پنل پیامکی ایرانی را در تنظیمات مدیریت فعال کند؛ یا با ایمیل ثبت‌نام کنید.', 'sms_provider_not_configured');
-    }
-    const prior = await query('SELECT created_at FROM phone_verifications WHERE phone = $1 LIMIT 1', [identifier.value]);
-    if (prior.rows[0] && Date.now() - Date.parse(prior.rows[0].created_at) < 60 * 1000) {
-      throw new ApiError(429, 'برای ارسال دوبارهٔ کد، یک دقیقه صبر کنید.', 'sms_cooldown');
-    }
-    const code = String(crypto.randomInt(100000, 1000000));
-    await query(
-      `INSERT INTO phone_verifications (phone, code_hash, expires_at, attempts, payload, created_at)
-       VALUES ($1, $2, $3, 0, $4::jsonb, now())
-       ON CONFLICT (phone) DO UPDATE SET code_hash = EXCLUDED.code_hash,
-       expires_at = EXCLUDED.expires_at, attempts = 0, payload = EXCLUDED.payload, created_at = now()`,
-      [identifier.value, smsCodeHash(identifier.value, code), new Date(Date.now() + 5 * 60 * 1000), JSON.stringify({ fullName, passwordHash: encodedPassword })],
-    );
-    try {
-      await sendProviderSms(provider, config, identifier.value, code);
-    } catch (error) {
-      await query('DELETE FROM phone_verifications WHERE phone = $1', [identifier.value]).catch(() => {});
-      throw error;
-    }
-    return sendJson(res, 200, { requiresPhoneVerification: true, phone: identifier.value });
+    const user = await createPasswordUser({ phone: identifier.value, fullName, passwordHash: encodedPassword });
+    return sendJson(res, 200, await createSession(user));
   }
 
   if (route === '/api/auth/phone/verify-signup' && method === 'POST') {
