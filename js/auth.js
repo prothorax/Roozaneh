@@ -1,133 +1,277 @@
-/* نشست ورود، ارتباط هم‌مبدأ با سرور و صفحه‌های حساب */
+/* حساب‌های کاربری داخل خود برنامه: ثبت‌نام، ورود، نشست و مدیریت حساب‌ها */
 import { esc } from './util.js';
 
-const SESSION_KEY = 'roozaneh.auth.session.v1';
+const ACCOUNTS_KEY = 'roozaneh.accounts.v1';
+const SESSION_KEY = 'roozaneh.auth.session.v2';
+const SETTINGS_KEY = 'roozaneh.app.settings.v1';
+const INITIAL_ADMIN_IDENTIFIER = 'mbahadorfar@gmail.com';
+const PASSWORD_ITERATIONS = 150000;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+const DEFAULT_SETTINGS = { appName: 'روزانه', registrationEnabled: true, announcement: '' };
+const encoder = new TextEncoder();
+
 let session = readSession();
-let callbackError = '';
+let settings = readSettings();
 
-function readSession() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-    return saved && saved.access_token && saved.refresh_token ? saved : null;
-  } catch { return null; }
+/* ---------------- رمزنگاری رمز عبور ---------------- */
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
 }
 
-function writeSession(value) {
-  if (!value || !value.access_token || !value.refresh_token) return null;
-  session = {
-    access_token: value.access_token,
-    refresh_token: value.refresh_token,
-    expires_in: Number(value.expires_in) || 900,
-    expires_at: Number(value.expires_at) || Math.floor(Date.now() / 1000) + (Number(value.expires_in) || 900),
-    token_type: value.token_type || 'bearer',
-    user: value.user || null,
-  };
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch (error) { console.warn('نشست ورود ذخیره نشد', error); }
-  return session;
+function base64ToBytes(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
-const callbackMessages = {
-  google_not_configured: 'ورود با Google هنوز روی سرور تنظیم نشده است.',
-  google_state_invalid: 'درخواست ورود Google منقضی یا نامعتبر است؛ دوباره تلاش کنید.',
-  google_login_cancelled: 'ورود Google لغو شد.',
-  google_code_missing: 'پاسخ ورود Google کامل نبود؛ دوباره تلاش کنید.',
-  google_token_exchange_failed: 'ورود Google کامل نشد؛ تنظیمات سرور را بررسی کنید.',
-  google_identity_invalid: 'حساب Google تأیید نشد؛ حساب دیگری انتخاب کنید.',
-  google_account_conflict: 'این ایمیل به یک حساب Google دیگر پیوند خورده است.',
-  registration_closed: 'ثبت‌نام کاربران جدید غیرفعال است.',
-  account_disabled: 'دسترسی این حساب غیرفعال شده است.',
-};
+function randomSalt() {
+  return bytesToBase64(window.crypto.getRandomValues(new Uint8Array(16)));
+}
 
-function consumeAuthCallback() {
-  const hash = window.location.hash || '';
-  if (!hash.startsWith('#')) return;
-  const params = new URLSearchParams(hash.slice(1));
-  const error = params.get('error');
-  if (error) callbackError = callbackMessages[error] || 'ورود با Google انجام نشد؛ دوباره تلاش کنید.';
-  const accessToken = params.get('access_token');
-  const refreshToken = params.get('refresh_token');
-  if (accessToken && refreshToken) {
-    writeSession({
-      access_token: accessToken,
-      refresh_token: refreshToken,
-      expires_in: params.get('expires_in'),
-      token_type: params.get('token_type'),
-    });
+async function hashPassword(password, salt, iterations) {
+  const subtle = window.crypto && window.crypto.subtle;
+  if (!subtle) throw new Error('این مرورگر رمزنگاری لازم برای حساب کاربری را ندارد؛ برنامه را روی نشانی امن (https) باز کنید.');
+  const key = await subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await subtle.deriveBits({ name: 'PBKDF2', salt: base64ToBytes(salt), iterations, hash: 'SHA-256' }, key, 256);
+  return bytesToBase64(new Uint8Array(bits));
+}
+
+function equalHash(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/* ---------------- شناسهٔ ورود ---------------- */
+
+function latinDigits(text) {
+  return String(text)
+    .replace(/[۰-۹]/g, (digit) => String(FA_DIGITS.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
+}
+
+function parseIdentifier(raw) {
+  const value = String(raw || '').trim();
+  if (!value) throw new Error('ایمیل یا شمارهٔ همراه را وارد کنید.');
+  if (value.includes('@')) {
+    const email = value.toLowerCase();
+    if (!EMAIL_PATTERN.test(email) || email.length > 254) throw new Error('ایمیل معتبر نیست.');
+    return { kind: 'email', value: email };
   }
-  if (accessToken || error) history.replaceState(null, '', `${location.pathname}${location.search}`);
+  let phone = latinDigits(value).replace(/[\s()-]/g, '');
+  if (phone.startsWith('+98')) phone = `0${phone.slice(3)}`;
+  else if (phone.startsWith('0098')) phone = `0${phone.slice(4)}`;
+  else if (/^98\d{10}$/.test(phone)) phone = `0${phone.slice(2)}`;
+  else if (/^9\d{9}$/.test(phone)) phone = `0${phone}`;
+  if (!/^09\d{9}$/.test(phone)) throw new Error('شمارهٔ همراه معتبر نیست؛ قالب 09xxxxxxxxx را وارد کنید.');
+  return { kind: 'phone', value: phone };
 }
 
-consumeAuthCallback();
+/* ---------------- حساب‌ها ---------------- */
 
-export function getSession() { return session; }
-export function setSession(value) { return writeSession(value); }
+function readAccounts() {
+  try {
+    const list = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((item) => item && typeof item === 'object' && typeof item.id === 'string') : [];
+  } catch { return []; }
+}
+
+function writeAccounts(list) {
+  try {
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
+  } catch (error) {
+    console.warn('ذخیرهٔ حساب ناموفق بود', error);
+    throw new Error('ذخیرهٔ حساب در این مرورگر ممکن نشد؛ فضای ذخیره‌سازی را بررسی کنید.');
+  }
+}
+
+function profileOf(account) {
+  return {
+    id: account.id,
+    full_name: account.fullName || '',
+    role: account.role === 'admin' ? 'admin' : 'user',
+    email: account.kind === 'email' ? account.identifier : '',
+    phone: account.kind === 'phone' ? account.identifier : '',
+    identifier: account.identifier || '',
+    kind: account.kind || 'email',
+    localAccount: true,
+  };
+}
+
+function currentAccount() {
+  if (!session) return null;
+  const account = readAccounts().find((item) => item.id === session.userId);
+  if (!account || account.active === false) { clearSession(); return null; }
+  return account;
+}
+
+export function getSession() {
+  const account = currentAccount();
+  return account ? profileOf(account) : null;
+}
 
 export function clearSession() {
   session = null;
   try { localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
 }
 
-async function parseResponse(response) {
-  let data = {};
-  try { data = await response.json(); } catch { /* ignore empty body */ }
-  if (!response.ok) {
-    const error = new Error(data.error || data.msg || data.message || 'درخواست انجام نشد');
-    error.status = response.status;
-    error.code = data.code || 'request_failed';
-    throw error;
-  }
-  return data;
+export async function signOut() { clearSession(); }
+
+/* ---------------- ثبت‌نام و ورود ---------------- */
+
+async function createAccount({ fullName, identifier, password }) {
+  if (settings.registrationEnabled === false) throw new Error('ثبت‌نام کاربران جدید در تنظیمات بسته شده است.');
+  const name = String(fullName || '').trim();
+  if (!name || name.length > 80) throw new Error('نام باید بین ۱ تا ۸۰ نویسه باشد.');
+  const parsed = parseIdentifier(identifier);
+  const pass = String(password || '');
+  if (pass.length < 8) throw new Error('رمز عبور باید دست‌کم ۸ نویسه باشد.');
+  if (pass.length > 256) throw new Error('رمز عبور بیش از حد بلند است.');
+
+  const accounts = readAccounts();
+  if (accounts.some((item) => item.identifier === parsed.value)) throw new Error('با این ایمیل یا شماره قبلاً حساب ساخته شده است.');
+
+  const salt = randomSalt();
+  const hash = await hashPassword(pass, salt, PASSWORD_ITERATIONS);
+  const account = {
+    id: `usr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+    fullName: name,
+    identifier: parsed.value,
+    kind: parsed.kind,
+    salt,
+    hash,
+    iterations: PASSWORD_ITERATIONS,
+    role: accounts.length === 0 || parsed.value === INITIAL_ADMIN_IDENTIFIER ? 'admin' : 'user',
+    active: true,
+    createdAt: Date.now(),
+  };
+  accounts.push(account);
+  writeAccounts(accounts);
+  startSession(account.id);
+  return profileOf(account);
 }
 
-async function rawRequest(path, { method = 'GET', body, token = '' } = {}) {
-  const headers = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(path, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    cache: 'no-store',
-  });
-  return parseResponse(response);
+async function signIn({ identifier, password }) {
+  const parsed = parseIdentifier(identifier);
+  const account = readAccounts().find((item) => item.identifier === parsed.value);
+  if (!account) throw new Error('حسابی با این ایمیل یا شماره پیدا نشد.');
+  if (account.active === false) throw new Error('این حساب غیرفعال شده است.');
+  const hash = await hashPassword(String(password || ''), account.salt, account.iterations || PASSWORD_ITERATIONS);
+  if (!equalHash(hash, account.hash)) throw new Error('رمز عبور نادرست است.');
+  startSession(account.id);
+  return profileOf(account);
 }
 
-let refreshInFlight = null;
-async function refreshSession() {
-  if (!session || !session.refresh_token) throw new Error('نشست ورود منقضی شده است؛ دوباره وارد شوید');
-  if (!refreshInFlight) {
-    refreshInFlight = rawRequest('/api/auth/refresh', {
-      method: 'POST', body: { refresh_token: session.refresh_token },
-    }).then((data) => writeSession(data)).catch((error) => {
-      clearSession();
-      throw error;
-    }).finally(() => { refreshInFlight = null; });
-  }
-  return refreshInFlight;
+function startSession(userId) {
+  session = { userId };
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId, at: Date.now() })); } catch (error) { console.warn('نشست ورود ذخیره نشد', error); }
 }
 
-export async function apiRequest(path, { method = 'GET', body, auth = true, retry = true } = {}) {
-  if (auth && session && Number(session.expires_at) < Math.floor(Date.now() / 1000) + 45) {
-    await refreshSession();
-  }
+export function updateProfileName(fullName) {
+  const name = String(fullName || '').trim();
+  if (!name || name.length > 80) throw new Error('نام باید بین ۱ تا ۸۰ نویسه باشد.');
+  const me = currentAccount();
+  if (!me) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
+  const accounts = readAccounts();
+  const account = accounts.find((item) => item.id === me.id);
+  account.fullName = name;
+  writeAccounts(accounts);
+  return profileOf(account);
+}
+
+/* ---------------- تنظیمات عمومی برنامه ---------------- */
+
+function readSettings() {
   try {
-    return await rawRequest(path, { method, body, token: auth && session ? session.access_token : '' });
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (saved && typeof saved === 'object') return normalizeSettings(saved);
+  } catch { /* ignore */ }
+  return { ...DEFAULT_SETTINGS };
+}
+
+function normalizeSettings(source) {
+  const appName = typeof source.appName === 'string' ? source.appName.trim().slice(0, 40) : '';
+  return {
+    appName: appName || DEFAULT_SETTINGS.appName,
+    registrationEnabled: source.registrationEnabled !== false,
+    announcement: typeof source.announcement === 'string' ? source.announcement.slice(0, 300) : '',
+  };
+}
+
+export function getAppSettings() { return { ...settings }; }
+
+export function saveAppSettings(patch = {}) {
+  settings = normalizeSettings({ ...settings, ...patch });
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch (error) {
-    if (auth && retry && error.status === 401 && session) {
-      await refreshSession();
-      return rawRequest(path, { method, body, token: session ? session.access_token : '' });
-    }
-    throw error;
+    console.warn('ذخیرهٔ تنظیمات ناموفق بود', error);
+    throw new Error('ذخیرهٔ تنظیمات در این مرورگر ممکن نشد؛ فضای ذخیره‌سازی را بررسی کنید.');
   }
+  return getAppSettings();
 }
 
-export async function signOut() {
-  const refreshToken = session && session.refresh_token;
-  try {
-    if (refreshToken) await rawRequest('/api/auth/logout', { method: 'POST', body: { refresh_token: refreshToken } });
-  } catch { /* local sign-out must still complete */ }
-  clearSession();
+/* ---------------- مدیریت حساب‌ها ---------------- */
+
+export function listAccounts() {
+  const me = currentAccount();
+  return readAccounts().map((account) => ({
+    id: account.id,
+    fullName: account.fullName || '',
+    identifier: account.identifier || '',
+    kind: account.kind || 'email',
+    role: account.role === 'admin' ? 'admin' : 'user',
+    active: account.active !== false,
+    isCurrent: Boolean(me && me.id === account.id),
+    createdAt: account.createdAt || 0,
+  }));
 }
+
+function requireAdmin() {
+  const me = currentAccount();
+  if (!me) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
+  if (me.role !== 'admin') throw new Error('این بخش فقط برای مدیر برنامه است.');
+  return me;
+}
+
+export function setAccountRole(id, role) {
+  const me = requireAdmin();
+  if (id === me.id) throw new Error('نقش حساب خودتان را نمی‌توانید تغییر دهید.');
+  const accounts = readAccounts();
+  const account = accounts.find((item) => item.id === id);
+  if (!account) throw new Error('حساب پیدا نشد.');
+  account.role = role === 'admin' ? 'admin' : 'user';
+  writeAccounts(accounts);
+  return listAccounts();
+}
+
+export function setAccountActive(id, active) {
+  const me = requireAdmin();
+  if (id === me.id) throw new Error('حساب خودتان را نمی‌توانید غیرفعال کنید.');
+  const accounts = readAccounts();
+  const account = accounts.find((item) => item.id === id);
+  if (!account) throw new Error('حساب پیدا نشد.');
+  account.active = Boolean(active);
+  writeAccounts(accounts);
+  return listAccounts();
+}
+
+export function removeAccount(id) {
+  const me = requireAdmin();
+  if (id === me.id) throw new Error('حساب خودتان را نمی‌توانید حذف کنید.');
+  const accounts = readAccounts();
+  if (!accounts.some((item) => item.id === id)) throw new Error('حساب پیدا نشد.');
+  writeAccounts(accounts.filter((item) => item.id !== id));
+  return listAccounts();
+}
+
+/* ---------------- صفحهٔ ورود و ثبت‌نام ---------------- */
 
 function authShell(appName, message = '') {
   return `<main class="auth-shell"><section class="auth-card" aria-labelledby="authTitle">
@@ -136,14 +280,14 @@ function authShell(appName, message = '') {
     <div data-auth-form></div>
     <section class="auth-demo" aria-label="ورود آزمایشی">
       <button class="btn ghost block" type="button" data-demo-entry>ورود آزمایشی</button>
-      <p>بدون ثبت‌نام یا تنظیم سرور؛ داده‌ها فقط در همین مرورگر و جدا از حساب‌های واقعی می‌مانند.</p>
+      <p>بدون ساخت حساب؛ داده‌ها فقط در همین مرورگر و جدا از حساب‌ها می‌مانند.</p>
     </section>
-  </section><p class="auth-footnote">اطلاعات هر حساب جدا نگهداری می‌شود.</p></main>`;
+  </section><p class="auth-footnote">حساب‌ها روی همین دستگاه ساخته می‌شوند و به هیچ سرویس بیرونی وصل نیستند.</p></main>`;
 }
 
-export function mountAuthScreen(root, { config, initialProfile = null, onAuthenticated, onSignedOut, onDemo } = {}) {
+export function mountAuthScreen(root, { config, onAuthenticated, onDemo } = {}) {
   const appName = config && config.appName || 'روزانه';
-  root.innerHTML = authShell(appName, callbackError);
+  root.innerHTML = authShell(appName);
   root.hidden = false;
   const formRoot = root.querySelector('[data-auth-form]');
   const messageEl = root.querySelector('[data-auth-message]');
@@ -156,6 +300,7 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
     messageEl.setAttribute('role', type === 'error' ? 'alert' : 'status');
     messageEl.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
   };
+
   root.onclick = (event) => {
     const button = event.target.closest('[data-demo-entry]');
     if (!button || typeof onDemo !== 'function' || button.disabled) return;
@@ -166,7 +311,8 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
       showMessage(error.message || 'ورود آزمایشی ممکن نشد.', 'error');
     });
   };
-  const setBusy = (button, value, label) => {
+
+  const setBusy = (button, value) => {
     busy = value;
     if (!button) return;
     if (value) {
@@ -177,86 +323,49 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
     } else {
       button.disabled = false;
       button.removeAttribute('aria-busy');
-      button.textContent = button.dataset.previousLabel || label || button.textContent;
+      button.textContent = button.dataset.previousLabel || button.textContent;
       delete button.dataset.previousLabel;
     }
   };
-  const switchMode = (next, message = '') => { mode = next; showMessage(message); draw(); };
-  const googleButton = () => config && config.googleEnabled
-    ? `<div class="auth-divider"><span>یا</span></div><a class="btn auth-google block" href="/api/auth/google">ورود با حساب Google (Gmail)</a>`
-    : '';
-  const identifierField = (value = '') => `<label class="field"><span class="field-label">ایمیل یا شمارهٔ همراه</span><input type="text" name="identifier" autocomplete="username" inputmode="text" dir="ltr" autocapitalize="none" spellcheck="false" required maxlength="254" value="${esc(value)}" aria-describedby="authIdentifierHint"><span class="form-hint" id="authIdentifierHint">برای شمارهٔ همراه ایران، قالب 09xxxxxxxxx را وارد کنید.</span></label>`;
+
+  const identifierField = () => `<label class="field"><span class="field-label">ایمیل یا شمارهٔ همراه</span><input type="text" name="identifier" autocomplete="username" inputmode="text" dir="ltr" autocapitalize="none" spellcheck="false" required maxlength="254" aria-describedby="authIdentifierHint"><span class="form-hint" id="authIdentifierHint">برای شمارهٔ همراه ایران، قالب 09xxxxxxxxx را وارد کنید.</span></label>`;
+
+  const signinForm = () => `<form class="auth-form" data-form="signin">
+    <h2>ورود به حساب</h2>
+    ${identifierField()}
+    <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="current-password" required minlength="8" maxlength="256"></label>
+    <button class="btn primary block" type="submit">ورود</button>
+    <div class="auth-links"><button class="link-btn" type="button" data-mode="signup">ساخت حساب تازه</button></div>
+  </form>`;
+
+  const signupForm = () => `<form class="auth-form" data-form="signup">
+    <h2>ساخت حساب</h2>
+    <label class="field"><span class="field-label">نام</span><input type="text" name="full_name" autocomplete="name" required maxlength="80"></label>
+    ${identifierField()}
+    <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="256" aria-describedby="authPasswordHint"><span class="form-hint" id="authPasswordHint">رمز عبور باید دست‌کم ۸ نویسه باشد.</span></label>
+    <label class="field"><span class="field-label">تکرار رمز عبور</span><input type="password" name="password_confirm" autocomplete="new-password" required minlength="8" maxlength="256"></label>
+    <p class="form-hint">بی‌درنگ وارد برنامه می‌شوید؛ تأیید ایمیل، پیامک یا سرویس بیرونی لازم نیست.</p>
+    <button class="btn primary block" type="submit">ثبت‌نام</button>
+    <div class="auth-links"><button class="link-btn" type="button" data-mode="signin">قبلاً حساب ساخته‌ام</button></div>
+  </form>`;
+
   const draw = () => {
-    if (!config || config.configured !== true) {
-      formRoot.innerHTML = `<div class="auth-setup"><strong>ورود هنوز آماده نیست</strong><p>${esc(config && config.error || 'سرور حساب کاربری پیکربندی نشده است.')}</p><p>راهنمای راه‌اندازی در فایل SETUP.md پروژه است.</p></div>`;
+    if (mode === 'signup') {
+      formRoot.innerHTML = settings.registrationEnabled === false
+        ? `<div class="auth-setup"><strong>ثبت‌نام بسته است</strong><p>مدیر برنامه پذیرش حساب تازه را موقتاً غیرفعال کرده است.</p><button class="link-btn" type="button" data-mode="signin">بازگشت به ورود</button></div>`
+        : signupForm();
       return;
     }
-    if (mode === 'signup' && config.registrationEnabled === false) {
-      formRoot.innerHTML = `<div class="auth-setup"><strong>ثبت‌نام بسته است</strong><p>مدیر برنامه ثبت‌نام کاربران جدید را موقتاً غیرفعال کرده است.</p><button class="link-btn" type="button" data-mode="signin">بازگشت به ورود</button></div>`;
-      return;
-    }
-    if (mode === 'signin') {
-      formRoot.innerHTML = `<form class="auth-form" data-form="signin">
-        <h2>ورود به حساب</h2>
-        ${identifierField()}
-        <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="current-password" required minlength="8" maxlength="256"></label>
-        <button class="btn primary block" type="submit">ورود</button>
-        <div class="auth-links"><button class="link-btn" type="button" data-mode="signup">ساخت حساب تازه</button></div>
-        ${googleButton()}
-      </form>`;
-    } else if (mode === 'signup') {
-      formRoot.innerHTML = `<form class="auth-form" data-form="signup">
-        <h2>ساخت حساب</h2>
-        <label class="field"><span class="field-label">نام</span><input type="text" name="full_name" autocomplete="name" required maxlength="80"></label>
-        ${identifierField()}
-        <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="256" aria-describedby="authPasswordHint"><span class="form-hint" id="authPasswordHint">رمز عبور باید دست‌کم ۸ نویسه باشد.</span></label>
-        <label class="field"><span class="field-label">تکرار رمز عبور</span><input type="password" name="password_confirm" autocomplete="new-password" required minlength="8" maxlength="256"></label>
-        <p class="form-hint">پس از ثبت‌نام مستقیم وارد برنامه می‌شوید؛ تأیید ایمیل یا شماره لازم نیست.</p>
-        <button class="btn primary block" type="submit">ثبت‌نام</button>
-        <div class="auth-links"><button class="link-btn" type="button" data-mode="signin">قبلاً حساب ساخته‌ام</button></div>
-        ${googleButton()}
-      </form>`;
-    }
+    formRoot.innerHTML = signinForm();
   };
 
-  const completeLogin = async (authSession) => {
-    if (authSession) writeSession(authSession);
-    const result = await apiRequest('/api/me');
-    initialProfile = {
-      ...result.user,
-      ...result.profile,
-      email: result.user.email,
-      emailConfirmed: result.user.emailConfirmed,
-      phoneConfirmed: result.user.phoneConfirmed,
-    };
-    if (typeof onAuthenticated === 'function') await onAuthenticated(initialProfile);
-  };
-
-  formRoot.addEventListener('click', async (event) => {
+  formRoot.addEventListener('click', (event) => {
     const modeButton = event.target.closest('[data-mode]');
-    if (modeButton) {
-      if (busy) return;
-      event.preventDefault();
-      switchMode(modeButton.dataset.mode);
-      return;
-    }
-    const actionButton = event.target.closest('[data-action]');
-    if (!actionButton || busy) return;
+    if (!modeButton || busy) return;
     event.preventDefault();
-    const action = actionButton.dataset.action;
-    try {
-      setBusy(actionButton, true);
-      if (action === 'signout') {
-        await signOut();
-        if (typeof onSignedOut === 'function') onSignedOut();
-        initialProfile = null;
-        switchMode('signin', 'از حساب خارج شدید.');
-      }
-    } catch (error) {
-      showMessage(error.message, 'error');
-    } finally {
-      setBusy(actionButton, false);
-    }
+    mode = modeButton.dataset.mode === 'signup' ? 'signup' : 'signin';
+    showMessage('');
+    draw();
   });
 
   formRoot.addEventListener('submit', async (event) => {
@@ -267,24 +376,12 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
     setBusy(button, true);
     try {
       const values = Object.fromEntries(new FormData(form).entries());
-      if (form.dataset.form === 'signup') {
-        if (values.password !== values.password_confirm) throw new Error('رمز عبور و تکرار آن یکسان نیستند.');
-        const result = await apiRequest('/api/auth/signup', {
-          method: 'POST', auth: false,
-          body: {
-            full_name: values.full_name.trim(),
-            identifier: values.identifier.trim(),
-            password: values.password,
-          },
-        });
-        await completeLogin(result);
-      } else if (form.dataset.form === 'signin') {
-        const result = await apiRequest('/api/auth/signin', {
-          method: 'POST', auth: false,
-          body: { identifier: values.identifier.trim(), password: values.password },
-        });
-        await completeLogin(result);
-      }
+      const signup = form.dataset.form === 'signup';
+      if (signup && values.password !== values.password_confirm) throw new Error('رمز عبور و تکرار آن یکسان نیستند.');
+      const profile = signup
+        ? await createAccount({ fullName: values.full_name, identifier: values.identifier, password: values.password })
+        : await signIn({ identifier: values.identifier, password: values.password });
+      if (typeof onAuthenticated === 'function') await onAuthenticated(profile);
     } catch (error) {
       showMessage(error.message, 'error');
     } finally {
@@ -293,6 +390,14 @@ export function mountAuthScreen(root, { config, initialProfile = null, onAuthent
   });
 
   draw();
-  if (callbackError) showMessage(callbackError, 'error');
-  return { showMessage, completeLogin };
+  if (!readAccounts().length) showMessage('هنوز حسابی روی این دستگاه ساخته نشده است؛ از «ساخت حساب تازه» شروع کنید.', 'info');
+
+  return {
+    showMessage,
+    async completeLogin() {
+      const account = currentAccount();
+      if (!account) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
+      if (typeof onAuthenticated === 'function') await onAuthenticated(profileOf(account));
+    },
+  };
 }

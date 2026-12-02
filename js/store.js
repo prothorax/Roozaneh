@@ -319,6 +319,11 @@ function accountStorageKey(id = accountId) {
   return `${KEY}.account.${encodeURIComponent(id)}`;
 }
 
+export function deleteAccountStorage(id) {
+  if (!id) return;
+  try { localStorage.removeItem(accountStorageKey(id)); } catch (error) { console.warn('حذف داده‌های حساب ممکن نشد', error); }
+}
+
 function dispatchSyncEvent(name, detail = '') {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name, { detail }));
 }

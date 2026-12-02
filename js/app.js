@@ -3,7 +3,7 @@ import { esc, toFa, pct } from './util.js';
 import { icon, closeModal, progress, toast, applyTheme, openModal } from './ui.js';
 import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
 import { getState, subscribe, updateSettings, connectAccount, disconnectAccount, enterDemoMode } from './store.js';
-import { apiRequest, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
+import { getAppSettings, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -100,7 +100,7 @@ actions['app:install'] = async () => {
     : 'از منوی مرورگر گزینهٔ «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.';
   openModal({
     title: 'نصب روزانه',
-    body: `<p class="confirm-text">${instructions}</p><p class="small muted">برای ورود به حساب و همگام‌سازی داده‌ها به اتصال اینترنت نیاز است.</p>`,
+    body: `<p class="confirm-text">${instructions}</p><p class="small muted">حساب و همهٔ داده‌ها روی همین دستگاه می‌مانند و به اینترنت نیازی ندارند.</p>`,
     footer: '<span class="grow"></span><button class="btn primary" data-close type="button">متوجه شدم</button>',
   });
 };
@@ -205,7 +205,7 @@ function render() {
   renderSidebar(s, id);
   renderTopbar(s, view);
   const demoNotice = accountProfile.isDemo
-    ? 'حالت آزمایشی — داده‌ها فقط در این مرورگر ذخیره می‌شوند و به حساب واقعی یا فضای ابری نمی‌روند.'
+    ? 'حالت آزمایشی — داده‌ها فقط در این مرورگر ذخیره می‌شوند و جدا از حساب‌های شما می‌مانند.'
     : String(appConfig.announcement || '').trim();
   announcementEl.hidden = !demoNotice;
   announcementEl.textContent = demoNotice;
@@ -322,19 +322,12 @@ window.addEventListener('roozaneh:config-updated', (event) => {
   render();
 });
 
-window.addEventListener('roozaneh:sync-error', (event) => {
-  toast(event.detail || 'همگام‌سازی داده‌ها انجام نشد؛ اتصال اینترنت را بررسی کنید.', 'error', 5000);
-});
-
 async function onAuthenticated(profile) {
   if (accountProfile && accountProfile.isDemo) { clearSession(); return; }
   if (!profile || !profile.id) throw new Error('پروفایل حساب پیدا نشد.');
   accountProfile = profile;
   try {
-    await connectAccount(profile.id, {
-      load: () => apiRequest('/api/state'),
-      save: (state) => apiRequest('/api/state', { method: 'PUT', body: { state } }),
-    });
+    await connectAccount(profile.id);
   } catch (error) {
     accountProfile = null;
     disconnectAccount();
@@ -382,17 +375,7 @@ function showAuthScreen(message = '') {
 async function startApp() {
   appRoot.hidden = true;
   authRoot.hidden = false;
-  try {
-    appConfig = await apiRequest('/api/config', { auth: false });
-  } catch (error) {
-    appConfig = {
-      configured: false,
-      appName: 'روزانه',
-      registrationEnabled: false,
-      announcement: '',
-      error: error.message || 'ارتباط با سرور برقرار نشد.',
-    };
-  }
+  appConfig = { ...getAppSettings(), configured: true };
   document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
   authController = mountAuthScreen(authRoot, {
     config: appConfig,
