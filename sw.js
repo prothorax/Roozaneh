@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roozaneh-shell-v9';
+const CACHE_NAME = 'roozaneh-shell-v10';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
@@ -47,6 +47,8 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// شبکه اول، کش دوم: نسخهٔ تازهٔ برنامه همیشه دیده می‌شود و فقط در نبود شبکه
+// یا خطای بارگذاری، نسخهٔ ذخیره‌شده پاسخ می‌دهد.
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
@@ -54,31 +56,22 @@ self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(request.url);
   const scopeUrl = new URL(self.registration.scope);
   if (requestUrl.origin !== scopeUrl.origin || !requestUrl.pathname.startsWith(scopeUrl.pathname)) return;
-  const apiPrefix = new URL('./api/', scopeUrl).pathname;
-  if (requestUrl.pathname.startsWith(apiPrefix)) return;
 
-  const cacheKey = request.mode === 'navigate'
-    ? new URL('./index.html', scopeUrl).href
-    : request;
-  const cachePromise = caches.open(CACHE_NAME);
-  const networkPromise = cachePromise.then((cache) => fetch(request).then(async (response) => {
-    if (response.status === 200) {
-      try { await cache.put(cacheKey, response.clone()); } catch (error) { /* ذخیره‌سازی کش اختیاری است */ }
-    }
-    return response;
-  }));
+  const indexUrl = new URL('./index.html', scopeUrl).href;
+  const cacheKey = request.mode === 'navigate' ? indexUrl : request;
 
-  event.waitUntil(networkPromise.then(() => undefined).catch(() => undefined));
   event.respondWith((async () => {
-    const cache = await cachePromise;
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
+    const cache = await caches.open(CACHE_NAME);
     try {
-      return await networkPromise;
-    } catch {
-      if (request.mode === 'navigate') {
-        return (await cache.match(new URL('./index.html', scopeUrl).href)) || Response.error();
+      const response = await fetch(request);
+      if (response && response.status === 200 && response.type === 'basic') {
+        try { await cache.put(cacheKey, response.clone()); } catch (error) { /* ذخیره‌سازی کش اختیاری است */ }
       }
+      return response;
+    } catch (error) {
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+      if (request.mode === 'navigate') return (await cache.match(indexUrl)) || Response.error();
       return Response.error();
     }
   })());

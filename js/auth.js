@@ -11,6 +11,13 @@ const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 const DEFAULT_SETTINGS = { appName: 'روزانه', registrationEnabled: true, announcement: '' };
 const encoder = new TextEncoder();
 
+function readSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return saved && typeof saved.userId === 'string' ? { userId: saved.userId } : null;
+  } catch { return null; }
+}
+
 let session = readSession();
 let settings = readSettings();
 
