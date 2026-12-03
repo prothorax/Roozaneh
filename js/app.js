@@ -6,6 +6,7 @@ import { getState, subscribe, updateSettings, connectAccount, disconnectAccount,
 import { getAppSettings, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
 import { applyBrand, brandMark } from './brand.js';
 import { initPasswordMeters } from './password.js';
+import { currentAccess } from './subscriptions.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -18,8 +19,10 @@ import { goals } from './views/goals.js';
 import { stats } from './views/stats.js';
 import { settings } from './views/settings.js';
 import { admin } from './views/admin.js';
+import { subscription } from './views/subscription.js';
 
-const BASE_VIEWS = [dashboard, tasks, board, calendar, habits, focus, notes, goals, stats, settings];
+const BASE_VIEWS = [dashboard, tasks, board, calendar, habits, focus, notes, goals, stats, subscription, settings];
+const LOCKED_VIEWS = [subscription, settings];
 const VIEWS = [...BASE_VIEWS, admin];
 const byId = VIEWS.reduce((acc, v) => { acc[v.id] = v; return acc; }, {});
 
@@ -38,8 +41,8 @@ let authController = null;
 const actions = {};
 VIEWS.forEach((v) => Object.assign(actions, v.actions || {}));
 
-actions['app:newtask'] = () => openTaskModal();
-actions['app:search'] = () => openSearch();
+actions['app:newtask'] = () => { if (!accessLocked()) openTaskModal(); };
+actions['app:search'] = () => { if (!accessLocked()) openSearch(); };
 actions['app:reset'] = () => { location.hash = '#/settings'; };
 actions['app:signout'] = async () => {
   await signOut();
@@ -114,12 +117,20 @@ actions['app:theme'] = () => {
   updateSettings({ theme: next });
 };
 
+/* حساب کاربری بدون اشتراک فعال فقط بخش اشتراک و تنظیمات را می‌بیند؛ مدیر و حالت آزمایشی قفل نمی‌شوند. */
+function accessLocked() {
+  if (!accountProfile || accountProfile.isDemo) return false;
+  return !currentAccess().allowed;
+}
+
 function availableViews() {
+  if (accessLocked()) return LOCKED_VIEWS;
   return accountProfile && accountProfile.role === 'admin' ? VIEWS : BASE_VIEWS;
 }
 
 function currentId() {
   const raw = String(location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  if (accessLocked()) return raw === 'settings' ? 'settings' : 'subscription';
   return availableViews().some((view) => view.id === raw) ? raw : 'dashboard';
 }
 
@@ -156,7 +167,7 @@ function renderSidebar(s, activeId) {
         if (v.id === 'tasks' && late.length) badge = `<span class="nav-badge hot">${toFa(late.length)}</span>`;
         else if (v.id === 'tasks' && open.length) badge = `<span class="nav-badge">${toFa(open.length)}</span>`;
         if (v.id === 'notes' && s.notes.filter((n) => n.pinned).length) badge = `<span class="nav-badge">${toFa(s.notes.filter((n) => n.pinned).length)}</span>`;
-        const extra = FIRST_ON_MOBILE.includes(v.id) ? '' : 'extra';
+        const extra = FIRST_ON_MOBILE.includes(v.id) || accessLocked() ? '' : 'extra';
         return `<a class="nav-item ${v.id === activeId ? 'active' : ''} ${extra}" href="#/${v.id}" data-nav="${v.id}">
           <span class="nav-icon">${icon(v.icon, 19)}</span>
           <span class="nav-label">${v.title}</span>
@@ -205,7 +216,9 @@ function render() {
   const context = { profile: accountProfile, config: appConfig };
 
   renderSidebar(s, id);
+  if (accessLocked()) sidebarEl.querySelectorAll('.side-card, .side-foot').forEach((el) => el.remove());
   renderTopbar(s, view);
+  if (accessLocked()) topbarEl.querySelectorAll('[data-act="app:search"], [data-act="app:newtask"]').forEach((el) => el.remove());
   const demoNotice = accountProfile.isDemo
     ? 'حالت آزمایشی — داده‌ها فقط در این مرورگر ذخیره می‌شوند و جدا از حساب‌های شما می‌مانند.'
     : String(appConfig.announcement || '').trim();
@@ -289,7 +302,7 @@ document.addEventListener('keydown', (e) => {
   }
   const el = document.activeElement;
   const typing = el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
-  if (typing) return;
+  if (typing || accessLocked()) return;
   if (String(e.key).toLowerCase() === 'n') {
     e.preventDefault();
     openTaskModal();

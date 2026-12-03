@@ -1240,3 +1240,33 @@ body.modal-open { overflow: hidden; }
   padding-inline-end: 34px;
   cursor: pointer;
 }
+
+
+/* اشتراک، پلن‌ها و فیش‌های کارت به کارت */
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.plan-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 15px; background: var(--surface-2); }
+.plan-card.on { border-color: var(--accent); }
+.plan-card strong { font-size: calc(15px * var(--font-scale, 1)); }
+.plan-price { font-size: calc(19px * var(--font-scale, 1)); font-weight: 800; color: var(--accent); }
+.pay-card { margin-top: 14px; }
+.pay-info { display: grid; gap: 8px; margin: 0 0 12px; }
+.pay-info > div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.pay-info dt { color: var(--muted); font-size: calc(12.5px * var(--font-scale, 1)); }
+.pay-info dd { margin: 0; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+.receipt-box {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 92px; padding: 16px; margin: 8px 0 12px;
+  border: 1.5px dashed var(--border); border-radius: 15px; background: var(--surface-2);
+  color: var(--muted); cursor: pointer; text-align: center; font-size: calc(13px * var(--font-scale, 1));
+}
+.receipt-box:hover, .receipt-box:focus-within { border-color: var(--accent); color: var(--text); }
+.file-sr { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.receipt-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--border-soft); }
+.receipt-row:first-child { border-top: none; }
+.receipt-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.receipt-thumb {
+  width: 54px; height: 54px; flex: 0 0 54px; padding: 0; overflow: hidden; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2);
+}
+.receipt-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.receipt-full { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border); }

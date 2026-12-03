@@ -7,6 +7,10 @@ import {
 } from '../auth.js';
 import { emit, deleteAccountStorage, applyAppearanceToAllAccounts } from '../store.js';
 import { PASSWORD_HINT } from '../password.js';
+import { deleteReceiptsForAccount } from '../subscriptions.js';
+import {
+  subscriptionUserChip, subscriptionUserButtons, subscriptionsAdminHTML, subscriptionAdminActions,
+} from './admin-subscriptions.js';
 
 const THEMES = [
   { key: 'dark', label: 'تیره' },
@@ -47,6 +51,7 @@ const DEFAULT_PATCH = {
   defaultTheme: 'dark', defaultAccent: 'mint', defaultFontFamily: 'vazirmatn',
   defaultFontScale: 1, defaultLineSpacing: 'normal', defaultWeekStart: 'sat',
   pomodoroWork: 25, pomodoroBreak: 5, pomodoroLong: 15,
+  subscriptionRequired: true, paymentBankName: '', paymentCardHolder: '', paymentCardNumber: '', paymentIban: '', paymentNote: '',
 };
 
 const value = (id) => document.getElementById(id)?.value || '';
@@ -162,11 +167,13 @@ function usersHTML() {
       <span class="chip ${user.role === 'admin' ? 'on' : ''}">${user.role === 'admin' ? 'مدیر' : 'کاربر'}</span>
       <span class="chip ${user.active ? 'good' : 'danger'}">${user.active ? 'فعال' : 'غیرفعال'}</span>
       ${user.isCurrent ? '<span class="chip">حساب جاری</span>' : ''}
+      ${subscriptionUserChip(user)}
     </div>
     <div class="admin-user-actions">
       <button class="btn ghost sm" type="button" data-act="admin:resetPassword" data-id="${esc(user.id)}">تغییر رمز</button>
       ${user.isCurrent ? '' : `<button class="btn ghost sm" type="button" data-act="admin:toggleActive" data-id="${esc(user.id)}" data-active="${user.active ? 'false' : 'true'}">${user.active ? 'غیرفعال‌کردن' : 'فعال‌کردن'}</button>
       <button class="btn ghost sm" type="button" data-act="admin:toggleRole" data-id="${esc(user.id)}" data-role="${user.role === 'admin' ? 'user' : 'admin'}">${user.role === 'admin' ? 'گرفتن نقش مدیر' : 'ارتقا به مدیر'}</button>
+      ${subscriptionUserButtons(user)}
       <button class="btn danger sm" type="button" data-act="admin:deleteUser" data-id="${esc(user.id)}">حذف حساب</button>`}
     </div>
   </article>`).join('');
@@ -267,7 +274,7 @@ export const admin = {
         <div><h2 style="font-size:19px">مدیریت برنامه</h2><p class="small muted">هویت، کاربران، تنظیمات و داده‌های روزانه</p></div>
         <span class="chip">مدیر</span>
       </div>
-      ${brandHTML(settings)}${usersHTML()}${generalHTML(settings)}${defaultsHTML(settings)}${dataHTML()}`;
+      ${brandHTML(settings)}${usersHTML()}${subscriptionsAdminHTML(settings)}${generalHTML(settings)}${defaultsHTML(settings)}${dataHTML()}`;
   },
 
   mount(root) {
@@ -318,6 +325,7 @@ export const admin = {
   },
 
   actions: {
+    ...subscriptionAdminActions,
     'admin:saveBrand': () => {
       try {
         saveAppSettings({ appName: value('adminAppName'), tagline: value('adminTagline'), brandText: value('adminBrandText') });
@@ -422,6 +430,7 @@ export const admin = {
       try {
         removeAccount(id);
         deleteAccountStorage(id);
+        deleteReceiptsForAccount(id);
         toast('حساب و داده‌های آن حذف شدند');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }

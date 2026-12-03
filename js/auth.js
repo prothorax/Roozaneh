@@ -34,6 +34,12 @@ const DEFAULT_SETTINGS = {
   pomodoroWork: 25,
   pomodoroBreak: 5,
   pomodoroLong: 15,
+  subscriptionRequired: true,
+  paymentBankName: '',
+  paymentCardHolder: '',
+  paymentCardNumber: '',
+  paymentIban: '',
+  paymentNote: '',
 };
 const encoder = new TextEncoder();
 
@@ -291,6 +297,12 @@ function normalizeSettings(source) {
     pomodoroWork: cleanNumber(input.pomodoroWork, 1, 180, DEFAULT_SETTINGS.pomodoroWork),
     pomodoroBreak: cleanNumber(input.pomodoroBreak, 1, 60, DEFAULT_SETTINGS.pomodoroBreak),
     pomodoroLong: cleanNumber(input.pomodoroLong, 1, 90, DEFAULT_SETTINGS.pomodoroLong),
+    subscriptionRequired: input.subscriptionRequired !== false,
+    paymentBankName: cleanText(input.paymentBankName, 40),
+    paymentCardHolder: cleanText(input.paymentCardHolder, 60),
+    paymentCardNumber: latinDigits(typeof input.paymentCardNumber === 'string' ? input.paymentCardNumber : '').replace(/\D/g, '').slice(0, 19),
+    paymentIban: cleanText(input.paymentIban, 34),
+    paymentNote: typeof input.paymentNote === 'string' ? input.paymentNote.trim().slice(0, 300) : '',
   };
 }
 
@@ -320,6 +332,7 @@ export function listAccounts() {
     active: account.active !== false,
     isCurrent: Boolean(me && me.id === account.id),
     createdAt: account.createdAt || 0,
+    subscription: account.subscription || null,
   }));
 }
 
@@ -493,3 +506,23 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
     },
   };
 }
+
+
+/* ---------------- دسترسی به رکوردهای حساب برای ماژول اشتراک ---------------- */
+
+export function currentAccountRecord() { return currentAccount(); }
+
+export function getAccountRecord(id) {
+  return readAccounts().find((item) => item.id === id) || null;
+}
+
+export function patchAccountRecord(id, patch) {
+  const accounts = readAccounts();
+  const account = accounts.find((item) => item.id === id);
+  if (!account) throw new Error('حساب پیدا نشد.');
+  Object.assign(account, patch);
+  writeAccounts(accounts);
+  return account;
+}
+
+export function assertAdmin() { return requireAdmin(); }

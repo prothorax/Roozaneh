@@ -4,6 +4,7 @@ import { icon, confirmDialog, toast, progress, applyTheme } from '../ui.js';
 import { getState, updateSettings, exportJSON, importJSON, resetAll, clearAll, MAX_BACKUP_BYTES } from '../store.js';
 import { openProjectModal } from '../forms.js';
 import { updateProfileName } from '../auth.js';
+import { subscriptionSummary } from '../subscriptions.js';
 
 const ACCENTS = [
   { key: 'mint', color: '#2dd4a7', label: 'نعنایی' },
@@ -69,6 +70,7 @@ export const settings = {
       <div class="card-body">
         <div class="set-row"><div class="set-label"><strong>ایمیل</strong><span dir="ltr">${esc(profile.email || '—')}</span></div><span class="chip">روی این دستگاه</span></div>
         <div class="set-row"><div class="set-label"><strong>موبایل</strong><span dir="ltr">${esc(profile.phone || '—')}</span></div><span class="chip">روی این دستگاه</span></div>
+        <div class="set-row"><div class="set-label"><strong>اشتراک</strong><span>${esc(subscriptionSummary())}</span></div><a class="btn ghost sm" href="#/subscription">مدیریت</a></div>
         <label class="field"><span class="field-label">نام نمایشی حساب</span><input id="accountFullName" type="text" maxlength="80" value="${esc(profile.full_name || '')}" autocomplete="name"></label>
         <div class="row wrap"><button class="btn primary" type="button" data-act="account:saveProfile">ذخیرهٔ نام</button><button class="btn ghost" type="button" data-act="app:signout">خروج از حساب</button><span class="small muted">این حساب فقط در همین مرورگر ساخته شده و به هیچ سروری وصل نیست.</span></div>
       </div>
