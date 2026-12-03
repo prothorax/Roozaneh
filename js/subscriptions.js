@@ -322,5 +322,7 @@ export async function compressReceipt(file) {
       if (data.length <= MAX_RECEIPT_CHARS) return data;
     }
     throw new Error('تصویر پس از فشرده‌سازی هنوز بزرگ است؛ تصویر واضح‌تر ولی کم‌جزئیات‌تری بفرستید.');
+  } catch (error) {
+    throw new Error('تصویر فیش خوانده نشد؛ فایل دیگری انتخاب کنید.');
   }
 }
