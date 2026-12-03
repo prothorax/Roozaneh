@@ -287,6 +287,15 @@ function loadImage(src) {
   });
 }
 
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('خواندن تصویر فیش ممکن نشد.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /* تصویر را کوچک و JPEG می‌کند تا در فضای ذخیرهٔ مرورگر جا شود. */
 export async function compressReceipt(file) {
   if (!file) throw new Error('فایلی انتخاب نشده است.');
@@ -297,9 +306,9 @@ export async function compressReceipt(file) {
     throw new Error('فرمت تصویر معتبر نیست.' + hint);
   }
   if (file.size > MAX_INPUT_BYTES) throw new Error('حجم تصویر بیش از ۱۵ مگابایت است.');
-  const url = URL.createObjectURL(file);
+  const dataUrl = await readAsDataURL(file);
   try {
-    const img = await loadImage(url);
+    const img = await loadImage(dataUrl);
     const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -313,7 +322,5 @@ export async function compressReceipt(file) {
       if (data.length <= MAX_RECEIPT_CHARS) return data;
     }
     throw new Error('تصویر پس از فشرده‌سازی هنوز بزرگ است؛ تصویر واضح‌تر ولی کم‌جزئیات‌تری بفرستید.');
-  } finally {
-    URL.revokeObjectURL(url);
   }
 }
