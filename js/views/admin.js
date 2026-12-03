@@ -51,7 +51,7 @@ const DEFAULT_PATCH = {
   defaultTheme: 'dark', defaultAccent: 'mint', defaultFontFamily: 'vazirmatn',
   defaultFontScale: 1, defaultLineSpacing: 'normal', defaultWeekStart: 'sat',
   pomodoroWork: 25, pomodoroBreak: 5, pomodoroLong: 15,
-  subscriptionRequired: true, paymentBankName: '', paymentCardHolder: '', paymentCardNumber: '', paymentIban: '', paymentNote: '',
+  subscriptionRequired: true, trialDays: 7, paymentBankName: '', paymentCardHolder: '', paymentCardNumber: '', paymentIban: '', paymentNote: '',
 };
 
 const value = (id) => document.getElementById(id)?.value || '';

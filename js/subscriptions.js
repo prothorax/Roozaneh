@@ -220,7 +220,7 @@ export function deleteReceiptsForAccount(accountId) {
 
 /* ---------------- اشتراک حساب‌ها ---------------- */
 
-function grantSubscription(accountId, { planId, planName, durationDays, source }) {
+export function grantSubscription(accountId, { planId, planName, durationDays, source }) {
   const account = getAccountRecord(accountId);
   if (!account) throw new Error('حساب کاربر پیدا نشد.');
   const now = Date.now();
@@ -276,6 +276,8 @@ export function subscriptionSummary() {
 
 /* ---------------- تصویر فیش ---------------- */
 
+const RECEIPT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -287,7 +289,13 @@ function loadImage(src) {
 
 /* تصویر را کوچک و JPEG می‌کند تا در فضای ذخیرهٔ مرورگر جا شود. */
 export async function compressReceipt(file) {
-  if (!file || !/^image\//.test(file.type)) throw new Error('فقط تصویر فیش (عکس یا اسکرین‌شات) قابل ارسال است.');
+  if (!file) throw new Error('فایلی انتخاب نشده است.');
+  if (!RECEIPT_IMAGE_TYPES.includes(file.type)) {
+    const hint = file.type === 'image/heic' || file.type === 'image/heif'
+      ? ' تصاویر HEIC (عکس آی‌فون) پشتیبانی نمی‌شوند. لطفاً تصویر را به JPEG یا PNG تبدیل کنید.'
+      : ' فقط فایل‌های JPEG، PNG، WebP یا GIF قابل ارسال است.';
+    throw new Error('فرمت تصویر معتبر نیست.' + hint);
+  }
   if (file.size > MAX_INPUT_BYTES) throw new Error('حجم تصویر بیش از ۱۵ مگابایت است.');
   const url = URL.createObjectURL(file);
   try {

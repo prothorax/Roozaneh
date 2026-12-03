@@ -46,7 +46,7 @@ function paymentHTML(plan, settings) {
       ${settings.paymentNote ? `<p class="small muted">${esc(settings.paymentNote)}</p>` : ''}
       <p class="small muted">مبلغ را واریز کنید، سپس تصویر فیش را در کادر زیر بفرستید.</p>
       <label class="receipt-box">
-        <input id="subsReceiptFile" class="file-sr" type="file" accept="image/*">
+        <input id="subsReceiptFile" class="file-sr" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
         ${icon('upload', 22)}
         <span id="subsReceiptName">تصویر فیش را انتخاب کنید</span>
       </label>

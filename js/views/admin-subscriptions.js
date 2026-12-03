@@ -46,6 +46,7 @@ function paymentHTML(settings) {
         <label class="field"><span class="field-label">شبا (اختیاری)</span><input id="subsIban" type="text" dir="ltr" maxlength="34" value="${esc(settings.paymentIban)}"></label>
         <label class="field full"><span class="field-label">توضیح پرداخت (اختیاری)</span><textarea id="subsNote" rows="2" maxlength="300">${esc(settings.paymentNote)}</textarea></label>
         <label class="toggle admin-toggle full"><input id="subsRequired" type="checkbox" ${settings.subscriptionRequired ? 'checked' : ''}><span class="track"></span><span class="small">استفاده از برنامه فقط با اشتراک فعال (برای کاربران عادی)</span></label>
+        <label class="field"><span class="field-label">مدت اشتراک آزمایشی (روز)</span><input id="subsTrialDays" type="text" inputmode="numeric" dir="ltr" maxlength="3" value="${settings.trialDays}"><span class="form-hint">۰ یعنی اشتراک آزمایشی غیرفعال است؛ کاربران جدید برای همین مدت به صورت رایگان استفاده می‌کنند.</span></label>
       </div>
       <div class="row wrap"><button class="btn primary" type="button" data-act="subs:savePayment">ذخیرهٔ اطلاعات پرداخت</button>
         <span class="small muted">اطلاعات کارت به کاربرانی که پلن را انتخاب می‌کنند نشان داده می‌شود.</span></div>
@@ -198,6 +199,11 @@ export const subscriptionAdminActions = {
       toast('شماره کارت باید ۱۶ رقم باشد.', 'error', 5000);
       return;
     }
+    const trialDays = latinDigits(fieldValue('subsTrialDays')).replace(/\D/g, '');
+    if (trialDays !== '' && (Number(trialDays) < 0 || Number(trialDays) > 365)) {
+      toast('مدت آزمایشی باید بین ۰ تا ۳۶۵ روز باشد.', 'error', 5000);
+      return;
+    }
     try {
       saveAppSettings({
         paymentBankName: fieldValue('subsBankName'),
@@ -206,6 +212,7 @@ export const subscriptionAdminActions = {
         paymentIban: fieldValue('subsIban'),
         paymentNote: fieldValue('subsNote'),
         subscriptionRequired: fieldChecked('subsRequired'),
+        trialDays: trialDays === '' ? 0 : Number(trialDays),
       });
       broadcastConfig();
       toast('اطلاعات پرداخت ذخیره شد');

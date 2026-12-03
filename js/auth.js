@@ -1,6 +1,7 @@
 /* حساب‌های کاربری داخل خود برنامه: ثبت‌نام، ورود، نشست و مدیریت حساب‌ها */
 import { esc } from './util.js';
 import { assertStrongPassword, PASSWORD_HINT } from './password.js';
+import { grantSubscription } from './subscriptions.js';
 
 const ACCOUNTS_KEY = 'roozaneh.accounts.v1';
 const SESSION_KEY = 'roozaneh.auth.session.v2';
@@ -35,6 +36,7 @@ const DEFAULT_SETTINGS = {
   pomodoroBreak: 5,
   pomodoroLong: 15,
   subscriptionRequired: true,
+  trialDays: 7,
   paymentBankName: '',
   paymentCardHolder: '',
   paymentCardNumber: '',
@@ -198,6 +200,14 @@ async function buildAccount({ fullName, identifier, password, role }) {
 async function createAccount({ fullName, identifier, password }) {
   if (settings.registrationEnabled === false) throw new Error('ثبت‌نام کاربران جدید در تنظیمات بسته شده است.');
   const account = await buildAccount({ fullName, identifier, password, role: 'auto' });
+  if (settings.trialDays > 0) {
+    grantSubscription(account.id, {
+      planId: 'trial',
+      planName: 'اشتراک آزمایشی',
+      durationDays: settings.trialDays,
+      source: 'trial',
+    });
+  }
   startSession(account.id);
   return profileOf(account);
 }
@@ -298,6 +308,7 @@ function normalizeSettings(source) {
     pomodoroBreak: cleanNumber(input.pomodoroBreak, 1, 60, DEFAULT_SETTINGS.pomodoroBreak),
     pomodoroLong: cleanNumber(input.pomodoroLong, 1, 90, DEFAULT_SETTINGS.pomodoroLong),
     subscriptionRequired: input.subscriptionRequired !== false,
+    trialDays: cleanNumber(input.trialDays, 0, 365, DEFAULT_SETTINGS.trialDays),
     paymentBankName: cleanText(input.paymentBankName, 40),
     paymentCardHolder: cleanText(input.paymentCardHolder, 60),
     paymentCardNumber: latinDigits(typeof input.paymentCardNumber === 'string' ? input.paymentCardNumber : '').replace(/\D/g, '').slice(0, 19),
