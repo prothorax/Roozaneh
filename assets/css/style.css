@@ -967,6 +967,30 @@ body.modal-open { overflow: hidden; }
   .filters .grow { min-width: 100%; }
   .btn span.opt { display: none; }
   .dp-panel { width: 252px; }
+
+  .modal-backdrop.bottom-sheet-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal.bottom-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 88vh;
+    max-height: 88dvh;
+    margin: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 20px 20px 0 0;
+    animation: slide-up 0.22s ease;
+  }
+  .modal.bottom-sheet .modal-body {
+    max-height: calc(88vh - 70px);
+    max-height: calc(88dvh - 70px);
+  }
+}
+
+@keyframes slide-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
 }
 
 @media (max-width: 560px) {

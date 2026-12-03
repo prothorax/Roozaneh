@@ -53,6 +53,7 @@ actions['app:navMore'] = () => {
   const visibleViews = availableViews();
   openModal({
     title: 'همه بخش‌ها',
+    sheet: true,
     body: `<div class="palette-list">
       ${visibleViews.map((v) => `<div class="palette-item ${v.id === currentId() ? 'on' : ''}" data-goto="${v.id}">
         ${icon(v.icon, 17)}

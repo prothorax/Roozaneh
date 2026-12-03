@@ -103,13 +103,13 @@ export function toast(message, type = 'success', ms = 2600) {
 
 let activeModal = null;
 
-export function openModal({ title, body, footer = '', wide = false, onInit, onClose }) {
+export function openModal({ title, body, footer = '', wide = false, sheet = false, onInit, onClose }) {
   const root = document.getElementById('modal-root');
   root.innerHTML = '';
   const wrap = document.createElement('div');
-  wrap.className = 'modal-backdrop';
+  wrap.className = `modal-backdrop${sheet ? ' bottom-sheet-backdrop' : ''}`;
   wrap.innerHTML = `
-    <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title || '')}">
+    <div class="modal ${wide ? 'wide' : ''} ${sheet ? 'bottom-sheet' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title || '')}">
       <header class="modal-head">
         <h3>${esc(title || '')}</h3>
         <button class="icon-btn sm plain" data-close type="button" aria-label="بستن">${icon('x', 18)}</button>
