@@ -187,6 +187,7 @@ function renderSidebar(s, activeId) {
     <div class="side-foot">
       <button class="btn primary block" data-act="app:newtask">${icon('plus', 16)} کار جدید</button>
       <button class="btn ghost block" data-act="app:search">${icon('search', 16)} جست‌وجوی سریع <span class="kbd">⌘K</span></button>
+      ${accountProfile && !accountProfile.isDemo ? `<button class="btn danger block" data-act="app:signout">خروج از حساب</button>` : ''}
     </div>
   `;
 }
@@ -216,7 +217,7 @@ function render() {
   const context = { profile: accountProfile, config: appConfig };
 
   renderSidebar(s, id);
-  if (accessLocked()) sidebarEl.querySelectorAll('.side-card, .side-foot').forEach((el) => el.remove());
+  if (accessLocked()) sidebarEl.querySelectorAll('.side-card').forEach((el) => el.remove());
   renderTopbar(s, view);
   if (accessLocked()) topbarEl.querySelectorAll('[data-act="app:search"], [data-act="app:newtask"]').forEach((el) => el.remove());
   const demoNotice = accountProfile.isDemo
