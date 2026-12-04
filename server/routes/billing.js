@@ -3,7 +3,7 @@ import express from 'express';
 import { pool } from '../db.js';
 import { asyncRoute, fail, requireAuth, requireAdmin, activeSubscription, serializeUser } from '../http.js';
 import { newId } from '../security.js';
-import { notifyUser } from '../notify.js';
+import { createNotification } from '../inbox.js';
 
 const router = express.Router();
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -152,7 +152,10 @@ router.post('/billing/receipts/:id/approve', requireAdmin, asyncRoute(async (req
     source: 'receipt',
   });
   await pool.query("update receipts set status = 'approved', reviewed_at = now() where id = $1", [receipt.id]);
-  notifyUser(receipt.user_id, {
+  createNotification({
+    userId: receipt.user_id,
+    kind: 'billing',
+    level: 'success',
     title: 'اشتراک شما فعال شد',
     body: `فیش پلن «${receipt.plan_name}» تأیید شد.`,
     url: '/#/subscription',
@@ -167,7 +170,10 @@ router.post('/billing/receipts/:id/reject', requireAdmin, asyncRoute(async (req,
     [reason, req.params.id],
   );
   if (!result.rows.length) return fail(res, 404, 'فیش در انتظار بررسی پیدا نشد.');
-  notifyUser(result.rows[0].user_id, {
+  createNotification({
+    userId: result.rows[0].user_id,
+    kind: 'billing',
+    level: 'danger',
     title: 'فیش شما رد شد',
     body: reason ? `دلیل: ${reason}` : 'برای اطلاعات بیشتر با پشتیبانی تماس بگیرید.',
     url: '/#/subscription',
@@ -193,7 +199,10 @@ router.post('/billing/grant', requireAdmin, asyncRoute(async (req, res) => {
   });
   const user = await pool.query('select * from users where id = $1', [userId]);
   if (!user.rows.length) return fail(res, 404, 'حساب پیدا نشد.');
-  notifyUser(user.rows[0].id, {
+  createNotification({
+    userId: user.rows[0].id,
+    kind: 'billing',
+    level: 'success',
     title: 'اشتراک جدید فعال شد',
     body: `پلن «${plan.name}» برای حساب شما فعال شد.`,
     url: '/#/subscription',

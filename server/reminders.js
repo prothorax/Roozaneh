@@ -1,6 +1,6 @@
 /* زمان‌بند یادآوری کارها: هر دقیقه یادآوری‌های رسیده را به دستگاه کاربر می‌فرستد */
 import { pool, isReady } from './db.js';
-import { notifyUser } from './notify.js';
+import { createNotification } from './inbox.js';
 
 const WINDOW_MS = 15 * 60 * 1000;
 let running = false;
@@ -33,12 +33,14 @@ async function tick() {
         [row.user_id, row.task_id, row.remind_at],
       );
       if (!claimed.rows.length) continue;
-      await notifyUser(row.user_id, {
-        title: 'یادآوری روزانه',
+      await createNotification({
+        userId: row.user_id,
+        kind: 'reminder',
+        level: 'info',
+        title: 'یادآوری کار',
         body: row.title,
         url: '/#/tasks',
-        tag: `task-${row.task_id}`,
-      });
+      }).catch(() => {});
     }
     if (Math.floor(now / 60000) % 60 === 0) {
       await pool.query("delete from reminder_log where sent_at < now() - interval '60 days'");

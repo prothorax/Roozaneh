@@ -1386,3 +1386,101 @@ input[type='time'] {
   .sync-chip { font-size: 11px; }
   .project-block .card-actions { flex-wrap: wrap; }
 }
+
+
+/* ==========================================================================
+   مرکز اعلان‌ها
+   ========================================================================== */
+
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notif {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+}
+
+.notif.unread {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.notif.read { opacity: .84; }
+
+.notif-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--surface-3);
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.notif.level-warn .notif-icon { color: var(--warn); }
+.notif.level-danger .notif-icon { color: var(--danger); }
+.notif.level-success .notif-icon { color: var(--good); }
+.notif.level-danger { border-color: var(--danger); }
+
+.notif-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.notif-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notif-head strong { font-size: 13.5px; line-height: 1.7; }
+
+.notif-body p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  line-height: 1.85;
+}
+
+.notif-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 7px;
+  flex: 0 0 auto;
+}
+
+.notif-dismiss {
+  margin-inline-start: auto;
+  align-self: flex-start;
+}
+
+.inbox-btn { position: relative; }
+
+.inbox-btn .badge-dot {
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--bg-soft);
+}
+
+@media (max-width: 720px) {
+  .notif { padding: 11px 12px; }
+  .notif-head { flex-wrap: wrap; }
+}

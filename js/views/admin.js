@@ -6,10 +6,14 @@ import {
   setAccountRole, setAccountActive, removeAccount, applyAppearanceToAllAccounts,
 } from '../auth.js';
 import { emit, deleteAccountStorage } from '../store.js';
+import { refreshSent } from '../inbox.js';
 import { PASSWORD_HINT } from '../password.js';
 import {
   subscriptionUserChip, subscriptionUserButtons, subscriptionsAdminHTML, subscriptionAdminActions,
 } from './admin-subscriptions.js';
+import {
+  notificationsAdminHTML, bindNotificationsAdmin, notificationAdminActions,
+} from './admin-notifications.js';
 
 const THEMES = [
   { key: 'dark', label: 'تیره' },
@@ -261,7 +265,7 @@ export const admin = {
         <div><h2 style="font-size:19px">مدیریت برنامه</h2><p class="small muted">هویت، کاربران، تنظیمات و داده‌های روزانه</p></div>
         <span class="chip">مدیر</span>
       </div>
-      ${brandHTML(settings)}${usersHTML()}${subscriptionsAdminHTML(settings)}${generalHTML(settings)}${defaultsHTML(settings)}${dataHTML()}`;
+      ${brandHTML(settings)}${usersHTML()}${notificationsAdminHTML()}${subscriptionsAdminHTML(settings)}${generalHTML(settings)}${defaultsHTML(settings)}${dataHTML()}`;
   },
 
   mount(root) {
@@ -289,6 +293,7 @@ export const admin = {
     }
     bindImageInput(root, '#adminLogoFile', 'logoImage', 'لوگو ذخیره شد');
     bindImageInput(root, '#adminIconFile', 'iconImage', 'آیکون برنامه ذخیره شد');
+    bindNotificationsAdmin(root);
     const importer = root.querySelector('#adminImportSettings');
     if (importer) {
       importer.addEventListener('change', () => {
@@ -314,9 +319,11 @@ export const admin = {
 
   actions: {
     ...subscriptionAdminActions,
+    ...notificationAdminActions,
     'admin:refresh': async () => {
       try {
         await refreshAccounts();
+        await refreshSent().catch(() => {});
         toast('فهرست کاربران به‌روز شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }

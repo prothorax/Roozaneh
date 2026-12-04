@@ -171,6 +171,29 @@ create table if not exists reminder_log (
   sent_at timestamptz not null default now(),
   primary key (user_id, task_id, remind_at)
 );
+
+create table if not exists notifications (
+  id text primary key,
+  user_id text references users(id) on delete cascade,
+  audience text not null default 'user',
+  kind text not null default 'system',
+  title text not null,
+  body text not null default '',
+  url text not null default '',
+  level text not null default 'info',
+  created_by text references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz
+);
+create index if not exists notifications_created_idx on notifications(created_at desc);
+create index if not exists notifications_user_idx on notifications(user_id);
+
+create table if not exists notification_reads (
+  user_id text not null references users(id) on delete cascade,
+  notification_id text not null references notifications(id) on delete cascade,
+  read_at timestamptz not null default now(),
+  primary key (user_id, notification_id)
+);
 `;
 
 export async function ensureSchema() {

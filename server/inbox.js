@@ -1,0 +1,70 @@
+/* اعلان‌های درون‌برنامه: ساخت، ذخیره و ارسال به دستگاه‌ها */
+import { pool } from './db.js';
+import { notifyUser } from './notify.js';
+import { newId } from './security.js';
+
+export const NOTIFICATION_LEVELS = ['info', 'success', 'warn', 'danger'];
+export const NOTIFICATION_KINDS = ['system', 'admin', 'billing', 'reminder'];
+
+export function cleanNotification(input = {}) {
+  const title = String(input.title || '').trim().slice(0, 120);
+  if (!title) return null;
+  return {
+    title,
+    body: String(input.body || '').trim().slice(0, 2000),
+    url: String(input.url || '').trim().slice(0, 300),
+    level: NOTIFICATION_LEVELS.includes(input.level) ? input.level : 'info',
+    kind: NOTIFICATION_KINDS.includes(input.kind) ? input.kind : 'system',
+  };
+}
+
+/* یک اعلان می‌سازد و (در صورت خواستن) به دستگاه‌های کاربر می‌فرستد. */
+export async function createNotification({
+  userId = null,
+  audience = 'user',
+  kind = 'system',
+  title,
+  body = '',
+  url = '',
+  level = 'info',
+  createdBy = null,
+  expiresAt = null,
+  push = true,
+} = {}) {
+  const clean = cleanNotification({ title, body, url, level, kind });
+  if (!clean) return null;
+  const isBroadcast = audience === 'all';
+  const target = isBroadcast ? null : userId;
+  if (!isBroadcast && !target) return null;
+
+  const id = newId('ntf');
+  await pool.query(
+    `insert into notifications (id, user_id, audience, kind, title, body, url, level, created_by, expires_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [
+      id, target, isBroadcast ? 'all' : 'user', clean.kind, clean.title, clean.body,
+      clean.url, clean.level, createdBy, expiresAt,
+    ],
+  );
+
+  if (push) {
+    const payload = {
+      title: clean.title,
+      body: clean.body.slice(0, 160),
+      url: clean.url || '/#/notifications',
+      tag: `ntf-${id}`,
+    };
+    try {
+      if (isBroadcast) {
+        const users = await pool.query('select id from users where active = true limit 5000');
+        users.rows.forEach((row) => { notifyUser(row.id, payload).catch(() => {}); });
+      } else {
+        notifyUser(target, payload).catch(() => {});
+      }
+    } catch (error) {
+      console.warn('ارسال اعلان به دستگاه‌ها ناموفق بود:', error.message);
+    }
+  }
+
+  return id;
+}

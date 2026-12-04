@@ -14,6 +14,7 @@ import { initPasswordMeters } from './password.js';
 import { currentAccess, refreshPlans, refreshReceipts } from './subscriptions.js';
 import { createSyncAdapter } from './sync.js';
 import { startReminderWatch, checkReminders, notificationPermission } from './notifications.js';
+import { refreshInbox, unreadCount, clearInbox, refreshSent } from './inbox.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
@@ -25,12 +26,13 @@ import { focus } from './views/focus.js';
 import { notes } from './views/notes.js';
 import { goals } from './views/goals.js';
 import { stats } from './views/stats.js';
+import { notifications } from './views/notifications.js';
 import { settings } from './views/settings.js';
 import { admin } from './views/admin.js';
 import { subscription } from './views/subscription.js';
 
-const BASE_VIEWS = [dashboard, tasks, board, projects, calendar, habits, focus, notes, goals, stats, subscription, settings];
-const LOCKED_VIEWS = [subscription, settings];
+const BASE_VIEWS = [dashboard, tasks, board, projects, calendar, habits, focus, notes, goals, stats, notifications, subscription, settings];
+const LOCKED_VIEWS = [notifications, subscription, settings];
 const VIEWS = [...BASE_VIEWS, admin];
 const byId = VIEWS.reduce((acc, v) => { acc[v.id] = v; return acc; }, {});
 
@@ -145,7 +147,7 @@ function availableViews() {
 
 function currentId() {
   const raw = String(location.hash || '').replace(/^#\/?/, '').split('?')[0];
-  if (accessLocked()) return raw === 'settings' ? 'settings' : 'subscription';
+  if (accessLocked()) return ['settings', 'notifications'].includes(raw) ? raw : 'subscription';
   return availableViews().some((view) => view.id === raw) ? raw : 'dashboard';
 }
 
@@ -189,6 +191,7 @@ function renderSidebar(s, activeId) {
         if (v.id === 'tasks' && late.length) badge = `<span class="nav-badge hot">${toFa(late.length)}</span>`;
         else if (v.id === 'tasks' && open.length) badge = `<span class="nav-badge">${toFa(open.length)}</span>`;
         if (v.id === 'notes' && s.notes.filter((n) => n.pinned).length) badge = `<span class="nav-badge">${toFa(s.notes.filter((n) => n.pinned).length)}</span>`;
+        if (v.id === 'notifications' && unreadCount()) badge = `<span class="nav-badge hot">${toFa(unreadCount())}</span>`;
         const extra = FIRST_ON_MOBILE.includes(v.id) || accessLocked() ? '' : 'extra';
         return `<a class="nav-item ${v.id === activeId ? 'active' : ''} ${extra}" href="#/${v.id}" data-nav="${v.id}">
           <span class="nav-icon">${icon(v.icon, 19)}</span>
@@ -224,6 +227,7 @@ function renderTopbar(s, view) {
     </div>
     <div class="topbar-actions">
       <button class="chip sync-chip ${syncState}" data-act="app:sync" type="button" aria-label="وضعیت همگام‌سازی">${icon('reset', 13)}${syncLabel()}</button>
+      <a class="icon-btn inbox-btn ${unreadCount() ? 'has-unread' : ''}" data-bell href="#/notifications" aria-label="اعلان‌ها">${icon('inbox', 18)}${unreadCount() ? '<span class="badge-dot" aria-hidden="true"></span>' : ''}</a>
       <button class="icon-btn" data-act="app:search" aria-label="جست‌وجو">${icon('search', 18)}</button>
       <button class="icon-btn" data-act="app:theme" aria-label="تغییر تم">${icon(light ? 'moon' : 'sun', 18)}</button>
       <button class="btn primary" data-act="app:newtask">${icon('plus', 16)}<span>کار جدید</span></button>
@@ -383,6 +387,37 @@ window.addEventListener('roozaneh:sync-error', (event) => {
   }
 });
 
+/* شمار اعلان‌های ناخوانده بدون بازرسم کل صفحه به‌روز می‌شود */
+function paintInboxBadges() {
+  const count = unreadCount();
+  const nav = sidebarEl.querySelector('[data-nav="notifications"]');
+  if (nav) {
+    let badge = nav.querySelector('.nav-badge');
+    if (count > 0) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'nav-badge hot';
+        nav.appendChild(badge);
+      }
+      badge.textContent = toFa(count);
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+  const bell = topbarEl.querySelector('[data-bell]');
+  if (bell) {
+    bell.classList.toggle('has-unread', count > 0);
+    const dot = bell.querySelector('.badge-dot');
+    if (count > 0 && !dot) {
+      bell.insertAdjacentHTML('beforeend', '<span class="badge-dot" aria-hidden="true"></span>');
+    } else if (count === 0 && dot) {
+      dot.remove();
+    }
+  }
+}
+
+window.addEventListener('roozaneh:inbox-updated', paintInboxBadges);
+
 /* ---------------- ورود و آماده‌سازی ---------------- */
 
 async function loadBilling(profile) {
@@ -390,6 +425,7 @@ async function loadBilling(profile) {
   if (profile && profile.role === 'admin') {
     tasksList.push(refreshReceipts({ all: true }));
     tasksList.push(refreshAccounts());
+    tasksList.push(refreshSent());
   } else {
     tasksList.push(refreshReceipts());
   }
@@ -415,6 +451,7 @@ async function onAuthenticated(profile) {
     throw error;
   }
   await loadBilling(profile);
+  await refreshInbox().catch(() => {});
   appReady = true;
   authRoot.hidden = true;
   appRoot.hidden = false;
@@ -429,6 +466,7 @@ async function onAuthenticated(profile) {
 function showAuthScreen(message = '') {
   appReady = false;
   accountProfile = null;
+  clearInbox();
   disconnectAccount();
   appRoot.hidden = true;
   authRoot.hidden = false;
@@ -481,11 +519,13 @@ async function startApp() {
 setInterval(() => {
   if (!appReady || document.visibilityState !== 'visible') return;
   pullRemote().catch(() => {});
+  refreshInbox().catch(() => {});
 }, 60000);
 
 document.addEventListener('visibilitychange', () => {
   if (!appReady || document.visibilityState !== 'visible') return;
   pullRemote().catch(() => {});
+  refreshInbox().catch(() => {});
   loadSession().then((session) => {
     if (!session) return;
     accountProfile = { ...accountProfile, ...session };

@@ -11,6 +11,7 @@ import authRoutes, { SESSION_COOKIE } from './routes/auth.js';
 import dataRoutes from './routes/data.js';
 import billingRoutes from './routes/billing.js';
 import adminRoutes from './routes/admin.js';
+import notificationRoutes from './routes/notifications.js';
 import { initPush } from './notify.js';
 import { startReminderLoop } from './reminders.js';
 
@@ -101,6 +102,7 @@ app.use('/api', authRoutes);
 app.use('/api', dataRoutes);
 app.use('/api', billingRoutes);
 app.use('/api', adminRoutes);
+app.use('/api', notificationRoutes);
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'مسیر پیدا نشد.' }));
 

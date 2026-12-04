@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roozaneh-shell-v20';
+const CACHE_NAME = 'roozaneh-shell-v21';
 const APP_SHELL = [
   './index.html',
   './manifest.webmanifest',
@@ -13,6 +13,7 @@ const APP_SHELL = [
   './js/brand.js',
   './js/register-sw.js',
   './js/forms.js',
+  './js/inbox.js',
   './js/jalali.js',
   './js/merge.js',
   './js/notifications.js',
@@ -24,6 +25,7 @@ const APP_SHELL = [
   './js/ui.js',
   './js/util.js',
   './js/views/admin.js',
+  './js/views/admin-notifications.js',
   './js/views/admin-subscriptions.js',
   './js/views/subscription.js',
   './js/views/board.js',
@@ -33,6 +35,7 @@ const APP_SHELL = [
   './js/views/goals.js',
   './js/views/habits.js',
   './js/views/notes.js',
+  './js/views/notifications.js',
   './js/views/projects.js',
   './js/views/settings.js',
   './js/views/stats.js',
