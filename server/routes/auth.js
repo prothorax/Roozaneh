@@ -10,7 +10,10 @@ import {
 } from '../http.js';
 
 const router = express.Router();
-const INITIAL_ADMIN_IDENTIFIER = 'mbahadorfar@gmail.com';
+/* نخستین حساب همیشه مدیر است؛ نشانی این متغیر هم به‌طور خودکار مدیر می‌شود. */
+const INITIAL_ADMIN_IDENTIFIER = String(process.env.INITIAL_ADMIN_EMAIL || 'mbahadorfar@gmail.com')
+  .trim()
+  .toLowerCase();
 const SESSION_COOKIE = 'rz_session';
 const SESSION_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
