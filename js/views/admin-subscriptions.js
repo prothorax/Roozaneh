@@ -79,7 +79,7 @@ function receiptsHTML() {
   const rows = receipts.map((item) => {
     const isPending = item.status === 'pending';
     return `<article class="admin-user">
-      <button class="receipt-thumb" type="button" data-act="subs:view" data-id="${esc(item.id)}" aria-label="نمایش فیش">${item.image ? `<img src="${esc(item.image)}" alt="">` : ''}</button>
+      <button class="receipt-thumb" type="button" data-act="subs:view" data-id="${esc(item.id)}" aria-label="نمایش فیش">${item.image ? `<img src="${esc(item.image)}" alt="" loading="lazy" decoding="async">` : ''}</button>
       <div class="admin-user-info">
         <strong>${esc(userLabel(users.get(item.accountId)))}</strong>
         <span>${esc(item.planName)} · ${formatToman(item.price)}</span>

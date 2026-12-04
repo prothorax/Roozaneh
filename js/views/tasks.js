@@ -1,5 +1,5 @@
 /* فهرست کارها */
-import { esc, toFa, uniq } from '../util.js';
+import { esc, toFa, uniq, debounce } from '../util.js';
 import { icon, toast, emptyState, confirmDialog } from '../ui.js';
 import { taskRow } from '../parts.js';
 import { todayIso, addDays } from '../jalali.js';
@@ -131,7 +131,12 @@ export const tasks = {
   mount(root) {
     const search = root.querySelector('#taskSearch');
     if (search) {
-      search.addEventListener('input', () => { filters.q = search.value; emit(); });
+      // هر کلید یک بازرسم کامل لازم ندارد؛ نوشتن را نرم می‌کند
+      const applySearch = debounce(() => emit(), 220);
+      search.addEventListener('input', () => {
+        filters.q = search.value;
+        applySearch();
+      });
     }
     const bind = (id, key) => {
       const el = root.querySelector(`#${id}`);

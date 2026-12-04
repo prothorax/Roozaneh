@@ -110,6 +110,7 @@ create table if not exists sessions (
   user_agent text
 );
 create index if not exists sessions_user_idx on sessions(user_id);
+create index if not exists sessions_expires_idx on sessions(expires_at);
 
 create table if not exists user_data (
   user_id text primary key references users(id) on delete cascade,
@@ -117,6 +118,7 @@ create table if not exists user_data (
   version integer not null default 1,
   updated_at timestamptz not null default now()
 );
+create index if not exists user_data_updated_idx on user_data(updated_at desc);
 
 create table if not exists app_config (
   id integer primary key,
@@ -194,6 +196,7 @@ create table if not exists notification_reads (
   read_at timestamptz not null default now(),
   primary key (user_id, notification_id)
 );
+create index if not exists notification_reads_notification_idx on notification_reads(notification_id);
 `;
 
 export async function ensureSchema() {

@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: roozaneh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d roozaneh"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/roozaneh
+      DATABASE_SSL: disable
+      TEST_PORT: "8199"
+
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+
+      - name: آماده‌سازی Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: بررسی نحوی همه فایل‌های جاوااسکریپت
+        run: |
+          set -e
+          count=0
+          while IFS= read -r file; do
+            node --check "$file" || { echo "::error file=$file::خطای نحوی"; exit 1; }
+            count=$((count + 1))
+          done < <(git ls-files '*.js' '*.mjs')
+          echo "بررسی‌شده: $count فایل"
+
+      - name: بررسی نحوی اسکریپت نصب
+        run: bash -n deploy/install.sh
+
+      - name: بررسی ساختار منیفست
+        run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8')); JSON.parse(require('fs').readFileSync('package.json','utf8')); console.log('ok')"
+
+      - name: نصب وابستگی‌ها
+        run: npm install --no-audit --no-fund
+
+      - name: اجرای تست‌ها
+        run: npm test
+
+      - name: نمایش لاگ در صورت خطا
+        if: failure()
+        run: |
+          echo "بازبینی: تست‌ها شکست خوردند. لاگ سرور در خروجی تست چاپ شده است."

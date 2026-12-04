@@ -34,6 +34,12 @@ app.use((req, res, next) => {
 
 app.use(express.json({ limit: '10mb' }));
 
+/* پاسخ‌های API هرگز نباید در مرورگر یا پروکسی کش شوند */
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
 /* ---------------- نشست ---------------- */
 
 app.use(async (req, res, next) => {
@@ -144,6 +150,18 @@ app.use((error, req, res, next) => {
 
 /* ---------------- راه‌اندازی ---------------- */
 
+/* پاکسازی دوره‌ای: نشست‌های منقضی، اعلان‌های کهنه و گزارش یادآوری‌های قدیمی */
+async function housekeeping() {
+  if (!isReady()) return;
+  try {
+    await pool.query('delete from sessions where expires_at < now()');
+    await pool.query("delete from notifications where created_at < now() - interval '180 days'");
+    await pool.query("delete from reminder_log where sent_at < now() - interval '120 days'");
+  } catch (error) {
+    console.warn('پاکسازی دوره‌ای ناموفق بود:', error.message);
+  }
+}
+
 async function boot() {
   const ok = await ensureSchema();
   if (!ok) {
@@ -152,6 +170,8 @@ async function boot() {
     await refreshConfig(true);
     await initPush();
     startReminderLoop();
+    housekeeping();
+    setInterval(housekeeping, 6 * 60 * 60 * 1000).unref?.();
     console.log('پایگاه‌داده آماده است.');
   }
   app.listen(PORT, '0.0.0.0', () => {
