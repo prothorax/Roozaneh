@@ -979,7 +979,8 @@ export function importJSON(text, { merge = false } = {}) {
     state = parsed;
     state.tombstones = {};
   }
-  takeSnapshot();
+  // بدون بازسازی snapshot، save() تفاوت‌ها را می‌بیند و برای رکوردهای حذف‌شده
+  // tombstone می‌سازد؛ وگرنه ادغام سرور آن‌ها را برمی‌گرداند.
   const saved = save();
   emit();
   return { saved, summary };
@@ -1010,7 +1011,6 @@ export function exportCSV() {
 
 export function resetAll() {
   state = normalize(seed());
-  takeSnapshot();
   save();
   emit();
 }
@@ -1020,7 +1020,6 @@ export function clearAll() {
   s.projects = [{ id: uid('prj'), name: 'شخصی', color: '#2dd4bf', order: 0, description: '', status: 'active' }];
   state = normalize(s);
   state.tombstones = {};
-  takeSnapshot();
   save();
   emit();
 }
