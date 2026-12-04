@@ -3,8 +3,9 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ensureSchema, isReady, lastDbError, readAppConfig, pool, dbConfigured,
+  ensureSchema, isReady, lastDbError, readAppConfig, pool, dbConfigured, dbSource,
 } from './db.js';
+import { dotenvFiles } from './env.js';
 import { parseCookies, hashToken } from './security.js';
 import authRoutes, { SESSION_COOKIE } from './routes/auth.js';
 import dataRoutes from './routes/data.js';
@@ -88,6 +89,9 @@ app.get('/api/health', async (req, res) => {
     ok: true,
     db: isReady(),
     dbConfigured,
+    // فقط نام متغیر و نام فایل‌ها؛ مقدار رشتهٔ اتصال هرگز برگردانده نمی‌شود.
+    dbSource: dbSource || null,
+    envFiles: dotenvFiles,
     reason: isReady() ? null : lastDbError(),
     time: new Date().toISOString(),
   });

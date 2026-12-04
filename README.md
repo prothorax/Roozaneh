@@ -41,10 +41,21 @@
 
 ```bash
 npm install
-DATABASE_URL="postgres://user:pass@host:5432/db" npm start
+npm start
 ```
 
 نشانی پیش‌فرض: `http://localhost:8080`.
+
+### اتصال به Neon
+
+| مسیر | متغیر خوانده‌شده |
+| --- | --- |
+| برنامهٔ منتشرشده (FreeMilk / Docker) | `DATABASE_URL` که در بخش کلیدهای برنامه ثبت می‌شود؛ سرور آن را به‌صورت متغیر محیطی می‌خواند. فایل `.env.local` به کانتینر فرستاده نمی‌شود. |
+| اجرای محلی روی رایانه | `npm i -g neon@latest`، سپس `neon init -y --org-id … --project-id … --branch production --services postgres` و `neon deploy`؛ رشتهٔ اتصال در `.env.local` نوشته می‌شود و سرور آن را خودکار می‌خواند. |
+
+`server/env.js` فایل‌های `.env.local` و سپس `.env` را می‌خواند، اما مقدارهایی که از محیط آمده باشند همیشه برنده‌اند. نام‌های پذیرفته‌شده برای رشتهٔ اتصال، به ترتیب: `DATABASE_URL`، `POSTGRES_URL`، `POSTGRES_PRISMA_URL`، `NEON_DATABASE_URL`، `DATABASE_URL_UNPOOLED`، `POSTGRES_URL_NON_POOLING`، `PGURL` و در نهایت `PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`.
+
+هیچ‌کدام از این مقدارها در مخزن کامیت نمی‌شود (`.gitignore`) و `/api/health` فقط نام متغیر استفاده‌شده را برمی‌گرداند، نه مقدار آن.
 
 ### متغیرهای محیطی
 
@@ -52,14 +63,15 @@ DATABASE_URL="postgres://user:pass@host:5432/db" npm start
 | --- | --- | --- |
 | `DATABASE_URL` | بله | رشتهٔ اتصال PostgreSQL (Neon، Supabase، RDS و…). جدول‌ها خودکار ساخته می‌شوند. |
 | `PORT` | خیر | پورت سرور (پیش‌فرض ۸۰۸۰). |
-| `DATABASE_SSL` | خیر | `require` برای پایگاه‌داده‌هایی که SSL لازم دارند (به‌طور خودکار برای Neon/Supabase تشخیص داده می‌شود). |
+| `DATABASE_SSL` | خیر | `require` یا `disable`؛ بدون آن برای Neon/Supabase خودکار تشخیص داده می‌شود. |
+| `DATABASE_POOL` | خیر | بیشترین شمار اتصال‌ها (پیش‌فرض ۶). |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | خیر | کلیدهای Web Push؛ اگر نباشند یک‌بار ساخته و در پایگاه‌داده نگه داشته می‌شوند. |
 | `VAPID_SUBJECT` | خیر | نشانی تماس برای سرویس Push (پیش‌فرض `mailto:admin@roozaneh.app`). |
 | `CONTACT_EMAIL` | خیر | ایمیل تماس برای ساخت `VAPID_SUBJECT`. |
 
 ### بررسی سلامت
 
-`GET /api/health` وضعیت سرور و اتصال پایگاه‌داده را برمی‌گرداند. اگر `DATABASE_URL` تنظیم نشده باشد، رابط کاربری باز می‌شود اما با پیام روشن «پایگاه‌داده در دسترس نیست» متوقف می‌شود.
+`GET /api/health` وضعیت سرور، اتصال پایگاه‌داده، نام متغیر استفاده‌شده (`dbSource`) و فایل‌های محیطی خوانده‌شده را برمی‌گرداند. اگر هیچ رشتهٔ اتصالی تنظیم نشده باشد، رابط کاربری باز می‌شود اما با پیام روشن «پایگاه‌داده در دسترس نیست» متوقف می‌شود.
 
 ## ساختار فایل‌ها
 
@@ -72,6 +84,7 @@ DATABASE_URL="postgres://user:pass@host:5432/db" npm start
 - `js/notifications.js` — اجازهٔ اعلان، عضویت Push و یادآوری درون‌برنامه‌ای.
 - `js/views/` — بخش‌های برنامه، از جمله `projects.js`.
 - `server/index.js` — سرور، نشست، فایل‌های ثابت و زمان‌بند یادآوری.
+- `server/env.js` — خواندن `.env.local` و `.env` برای اجرای محلی.
 - `server/routes/` — `auth.js`، `data.js` (همگام‌سازی و Push)، `billing.js`، `admin.js`.
 - `server/db.js` — اتصال و ساخت جدول‌ها؛ `server/security.js` — هش رمز، توکن و محدودیت نرخ.
 

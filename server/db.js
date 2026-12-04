@@ -1,18 +1,45 @@
 /* پایگاه‌داده: اتصال، ساخت جدول‌ها و تنظیمات مشترک سرور */
+import './env.js';
 import pg from 'pg';
 
 const { Pool } = pg;
 
-const connectionString = process.env.DATABASE_URL || '';
+/* نام‌هایی که Neon و ابزارهای مشابه برای رشتهٔ اتصال می‌نویسند؛ نخستین مقدار موجود برنده است. */
+const CONNECTION_KEYS = [
+  'DATABASE_URL',
+  'POSTGRES_URL',
+  'POSTGRES_PRISMA_URL',
+  'NEON_DATABASE_URL',
+  'DATABASE_URL_UNPOOLED',
+  'POSTGRES_URL_NON_POOLING',
+  'PGURL',
+  'PG_CONNECTION_STRING',
+];
+
+const picked = CONNECTION_KEYS
+  .map((key) => ({ key, value: String(process.env[key] || '').trim() }))
+  .find((item) => item.value);
+const connectionString = picked ? picked.value : '';
+
+/* اگر فقط متغیرهای جدا (PGHOST/PGUSER/…) نوشته شده باشند، خود pg آن‌ها را می‌خواند. */
+const discreteHost = String(process.env.PGHOST || process.env.NEON_HOST || '').trim();
+const useDiscrete = !connectionString && Boolean(discreteHost);
+const hostHint = connectionString || discreteHost;
+
 const forceSsl = String(process.env.DATABASE_SSL || '').toLowerCase();
-const needsSsl = forceSsl === 'require'
-  || /sslmode=require|neon\.tech|supabase\.co|render\.com|railway|azure/.test(connectionString || '');
+const needsSsl = forceSsl === 'disable'
+  ? false
+  : forceSsl === 'require'
+    || /sslmode=require|neon\.tech|supabase\.co|render\.com|railway|azure/.test(hostHint || '');
 
-export const dbConfigured = Boolean(connectionString);
+export const dbConfigured = Boolean(connectionString || useDiscrete);
 
-export const pool = connectionString
+/* فقط نام متغیری که استفاده شد؛ هرگز مقدار رشتهٔ اتصال بیرون داده نمی‌شود. */
+export const dbSource = picked ? picked.key : (useDiscrete ? 'PGHOST' : '');
+
+export const pool = dbConfigured
   ? new Pool({
-    connectionString,
+    ...(connectionString ? { connectionString } : {}),
     max: Number(process.env.DATABASE_POOL || 6),
     ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
     idleTimeoutMillis: 30000,

@@ -1,0 +1,14 @@
+# وابستگی‌ها
+node_modules/
+
+# متغیرهای محیطی و رشته‌های اتصال پایگاه‌داده — هرگز کامیت نشوند
+.env
+.env.*
+!.env.example
+
+# سیستم و ابزارها
+.DS_Store
+*.log
+npm-debug.log*
+coverage/
+dist/
