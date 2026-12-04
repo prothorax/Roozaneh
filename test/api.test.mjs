@@ -69,11 +69,10 @@ test('جریان کامل API', { skip: DATABASE_URL ? false : 'DATABASE_URL ل�
     await pool.end().catch(() => {});
   });
 
-  // پایگاه‌دادهٔ تمیز برای اجرای تکرارشدنی
+  // سرور اول بالا می‌آید تا جدول‌ها ساخته شوند، بعد پایگاه‌داده تمیز می‌شود
+  child = await startServer(logs);
   await pool.query('truncate table users cascade');
   await pool.query('truncate table plans cascade');
-
-  child = await startServer(logs);
   const admin = makeClient();
   const userA = makeClient();
   const userB = makeClient();
