@@ -1,9 +1,10 @@
-/* وضعیت برنامه، ذخیره‌سازی و عملیات پایه */
-import { uid } from './util.js';
+/* وضعیت برنامه، ذخیره‌سازی محلی، همگام‌سازی با سرور و عملیات پایه */
+import { uid, uniq } from './util.js';
 import { todayIso, addDays, addJalaliMonths, weekStartIso, isoOf, isValidIso } from './jalali.js';
+import { mergeDoc, MERGE_COLLECTIONS } from './merge.js';
 
 const KEY = 'roozaneh.state.v1';
-const DEMO_KEY = `${KEY}.demo`;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const PRIORITIES = [
   { key: 'urgent', label: 'فوری', color: '#ff6b6b' },
@@ -23,12 +24,26 @@ export const REPEATS = [
   { key: 'weekly', label: 'هر هفته' },
   { key: 'monthly', label: 'هر ماه' },
 ];
+export const PROJECT_STATUSES = [
+  { key: 'active', label: 'در جریان' },
+  { key: 'paused', label: 'متوقف' },
+  { key: 'done', label: 'تمام‌شده' },
+];
+export const REMINDER_OFFSETS = [
+  { value: -1, label: 'بدون یادآوری' },
+  { value: 0, label: 'در همان ساعت' },
+  { value: 10, label: '۱۰ دقیقه قبل' },
+  { value: 30, label: '۳۰ دقیقه قبل' },
+  { value: 60, label: '۱ ساعت قبل' },
+  { value: 1440, label: '۱ روز قبل' },
+];
 export const PALETTE = ['#2dd4bf', '#7c9cff', '#ff8fab', '#ffc46b', '#a78bfa', '#4ade80', '#38bdf8', '#f472b6'];
 export const HABIT_ICONS = ['💧', '🏃', '📚', '🧘', '🌙', '🥗', '✍️', '💪', '☀️', '🎯', '🚭', '🧹'];
 
 export const priorityOf = (k) => PRIORITIES.find((p) => p.key === k) || PRIORITIES[2];
 export const statusOf = (k) => STATUSES.find((s) => s.key === k) || STATUSES[0];
 export const repeatOf = (k) => REPEATS.find((r) => r.key === k) || REPEATS[0];
+export const projectStatusOf = (k) => PROJECT_STATUSES.find((s) => s.key === k) || PROJECT_STATUSES[0];
 
 function emptyShape() {
   return {
@@ -45,13 +60,20 @@ function emptyShape() {
       fontFamily: 'vazirmatn',
       fontScale: 1,
       lineSpacing: 'normal',
+      remindersEnabled: true,
+      quietHours: false,
+      quietStart: '22:00',
+      quietEnd: '07:00',
+      defaultReminder: 10,
     },
+    settingsUpdatedAt: 0,
     projects: [],
     tasks: [],
     habits: [],
     notes: [],
     goals: [],
     sessions: [],
+    tombstones: {},
     updatedAt: Date.now(),
   };
 }
@@ -61,21 +83,23 @@ function seed() {
   const t = todayIso();
   const d = (n) => addDays(t, n);
 
-  const personal = { id: uid('prj'), name: 'شخصی', color: '#2dd4bf', order: 0 };
-  const work = { id: uid('prj'), name: 'کاری', color: '#7c9cff', order: 1 };
-  const home = { id: uid('prj'), name: 'خانه', color: '#ffc46b', order: 2 };
+  const personal = { id: uid('prj'), name: 'شخصی', color: '#2dd4bf', order: 0, description: 'کارهای روزمرهٔ خودم', status: 'active' };
+  const work = { id: uid('prj'), name: 'کاری', color: '#7c9cff', order: 1, description: 'کارها و پروژه‌های شغلی', status: 'active' };
+  const home = { id: uid('prj'), name: 'خانه', color: '#ffc46b', order: 2, description: '', status: 'active' };
   s.projects = [personal, work, home];
 
   s.tasks = [
     {
       id: uid('tsk'), title: 'برنامه‌ریزی هفته و تعیین اولویت‌ها', note: 'سه کار مهم هفته را انتخاب کن.',
       status: 'todo', priority: 'high', projectId: work.id, tags: ['برنامه‌ریزی'],
-      subtasks: [], repeat: 'weekly', due: t, estimate: 20, createdAt: Date.now(), doneAt: null, order: 0,
+      subtasks: [], repeat: 'weekly', due: t, time: '09:00', remindOffset: 10, estimate: 20,
+      createdAt: Date.now(), doneAt: null, order: 0,
     },
     {
       id: uid('tsk'), title: 'پیاده‌روی ۳۰ دقیقه‌ای', note: '',
       status: 'todo', priority: 'med', projectId: personal.id, tags: ['سلامتی'],
-      subtasks: [], repeat: 'daily', due: t, estimate: 30, createdAt: Date.now(), doneAt: null, order: 1,
+      subtasks: [], repeat: 'daily', due: t, time: '18:00', remindOffset: 10, estimate: 30,
+      createdAt: Date.now(), doneAt: null, order: 1,
     },
     {
       id: uid('tsk'), title: 'مرور گزارش ماه گذشته', note: 'اعداد فروش و بازخورد مشتری‌ها را جمع‌بندی کن.',
@@ -84,7 +108,8 @@ function seed() {
         { id: uid('sub'), title: 'جمع‌آوری آمار فروش', done: true },
         { id: uid('sub'), title: 'نوشتن خلاصه مدیریتی', done: false },
       ],
-      repeat: 'monthly', due: d(1), estimate: 45, createdAt: Date.now(), doneAt: null, order: 2,
+      repeat: 'monthly', due: d(1), time: '11:00', remindOffset: 30, estimate: 45,
+      createdAt: Date.now(), doneAt: null, order: 2,
     },
     {
       id: uid('tsk'), title: 'پرداخت قبض‌های ماه', note: '',
@@ -167,6 +192,26 @@ const safeTimestamp = (value, fallback) => {
 };
 const safeColor = (value, fallback) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 const safeIso = (value) => typeof value === 'string' && isValidIso(value) ? value : '';
+const safeTime = (value) => typeof value === 'string' && TIME_PATTERN.test(value) ? value : '';
+const safeStringList = (value, max = 100) => (Array.isArray(value) ? uniq(value
+  .filter((item) => typeof item === 'string' || typeof item === 'number')
+  .map((item) => safeText(item, '', 100)).filter(Boolean)).slice(0, max) : []);
+
+function normalizeTombstones(source) {
+  const out = {};
+  if (!isRecord(source)) return out;
+  MERGE_COLLECTIONS.forEach((key) => {
+    const list = source[key];
+    if (!isRecord(list)) return;
+    const clean = {};
+    Object.entries(list).forEach(([id, ts]) => {
+      const value = Number(ts);
+      if (typeof id === 'string' && id && Number.isFinite(value) && value > 0) clean[id] = value;
+    });
+    if (Object.keys(clean).length) out[key] = clean;
+  });
+  return out;
+}
 
 function normalize(input) {
   const base = emptyShape();
@@ -190,7 +235,25 @@ function normalize(input) {
     fontFamily: ['vazirmatn', 'system'].includes(rawSettings.fontFamily) ? rawSettings.fontFamily : 'vazirmatn',
     fontScale: [0.9, 1, 1.1, 1.2].includes(Number(rawSettings.fontScale)) ? Number(rawSettings.fontScale) : 1,
     lineSpacing: ['compact', 'normal', 'relaxed'].includes(rawSettings.lineSpacing) ? rawSettings.lineSpacing : 'normal',
+    remindersEnabled: rawSettings.remindersEnabled !== false,
+    quietHours: rawSettings.quietHours === true,
+    quietStart: safeTime(rawSettings.quietStart) || '22:00',
+    quietEnd: safeTime(rawSettings.quietEnd) || '07:00',
+    defaultReminder: safeNumber(rawSettings.defaultReminder, -1, 10080, 10),
   };
+
+  s.projects = rows('projects').map((project) => ({
+    id: safeText(project.id, uid('prj'), 128),
+    name: safeText(project.name, 'پروژه', 200),
+    color: safeColor(project.color, '#2dd4bf'),
+    order: safeNumber(project.order, -1000000, 1000000, 0),
+    description: safeText(project.description, '', 500),
+    deadline: safeIso(project.deadline),
+    status: ['active', 'paused', 'done'].includes(project.status) ? project.status : 'active',
+    archived: project.archived === true,
+    createdAt: safeTimestamp(project.createdAt, now),
+    updatedAt: safeTimestamp(project.updatedAt, safeTimestamp(project.createdAt, now)),
+  }));
 
   s.tasks = rows('tasks').map((task) => ({
     id: safeText(task.id, uid('tsk'), 128),
@@ -199,9 +262,7 @@ function normalize(input) {
     status: STATUSES.some((item) => item.key === task.status) ? task.status : (task.done === true ? 'done' : 'todo'),
     priority: PRIORITIES.some((item) => item.key === task.priority) ? task.priority : 'med',
     projectId: safeText(task.projectId, '', 128),
-    tags: Array.isArray(task.tags) ? task.tags
-      .filter((tag) => typeof tag === 'string' || typeof tag === 'number')
-      .slice(0, 100).map((tag) => safeText(tag, '', 100)).filter(Boolean) : [],
+    tags: safeStringList(task.tags),
     subtasks: Array.isArray(task.subtasks) ? task.subtasks.filter(isRecord).slice(0, 100).map((item) => ({
       id: safeText(item.id, uid('sub'), 128),
       title: safeText(item.title, 'زیرکار', 500),
@@ -209,10 +270,15 @@ function normalize(input) {
     })) : [],
     repeat: REPEATS.some((item) => item.key === task.repeat) ? task.repeat : 'none',
     due: safeIso(task.due),
+    time: safeTime(task.time),
+    remindOffset: safeNumber(task.remindOffset, -1, 10080, -1),
+    remindAt: safeTimestamp(task.remindAt, 0),
+    blockedBy: safeStringList(task.blockedBy, 20),
     estimate: safeNumber(task.estimate, 0, 1440, 0),
     createdAt: safeTimestamp(task.createdAt, now),
     doneAt: task.doneAt == null ? null : safeTimestamp(task.doneAt, null),
     order: safeNumber(task.order, -1000000, 1000000, 0),
+    updatedAt: safeTimestamp(task.updatedAt, safeTimestamp(task.createdAt, now)),
   }));
 
   s.habits = rows('habits').map((habit) => {
@@ -229,6 +295,7 @@ function normalize(input) {
       color: safeColor(habit.color, '#2dd4bf'),
       target: safeNumber(habit.target, 1, 7, 7),
       createdAt: safeTimestamp(habit.createdAt, now),
+      updatedAt: safeTimestamp(habit.updatedAt, safeTimestamp(habit.createdAt, now)),
       log,
     };
   });
@@ -253,15 +320,9 @@ function normalize(input) {
       progress: safeNumber(goal.progress, 0, target, 0),
       deadline: safeIso(goal.deadline),
       createdAt: safeTimestamp(goal.createdAt, now),
+      updatedAt: safeTimestamp(goal.updatedAt, safeTimestamp(goal.createdAt, now)),
     };
   });
-
-  s.projects = rows('projects').map((project) => ({
-    id: safeText(project.id, uid('prj'), 128),
-    name: safeText(project.name, 'پروژه', 200),
-    color: safeColor(project.color, '#2dd4bf'),
-    order: safeNumber(project.order, -1000000, 1000000, 0),
-  }));
 
   const taskIds = new Set(s.tasks.map((task) => task.id));
   s.sessions = rows('sessions').map((session) => {
@@ -272,23 +333,39 @@ function normalize(input) {
       minutes: safeNumber(session.minutes, 0, 1440, 0),
       taskId: taskIds.has(taskId) ? taskId : '',
       at: safeTimestamp(session.at, now),
+      updatedAt: safeTimestamp(session.updatedAt, safeTimestamp(session.at, now)),
     };
   }).filter((session) => session.date);
+
+  s.tombstones = normalizeTombstones(source.tombstones);
+  s.settingsUpdatedAt = safeTimestamp(source.settingsUpdatedAt, 0);
   s.updatedAt = safeTimestamp(source.updatedAt, now);
   return s;
 }
 
-const LEGACY_MIGRATION_KEY = `${KEY}.legacy-owner`;
+/* ---------------- وضعیت و همگام‌سازی ---------------- */
+
 let accountId = null;
-let demoMode = false;
 let remoteSync = null;
 let remoteReady = false;
 let accountGeneration = 0;
 let remoteTimer = null;
+let retryStep = 0;
+let snapshot = { settings: '', collections: {} };
+let pendingPush = false;
 
-let state = load();
+function readCache(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? normalize(JSON.parse(raw)) : null;
+  } catch (error) {
+    console.warn('بارگذاری داده‌های محلی ناموفق بود', error);
+    return null;
+  }
+}
 
-/* ظاهر پیش‌فرضی که مدیر برنامه در بخش مدیریت تعیین می‌کند */
+let state = readCache(KEY) || normalize(seed());
+
 let appearanceDefaults = null;
 
 export function setAppearanceDefaults(settings = {}) {
@@ -309,50 +386,6 @@ function withAppearanceDefaults(settings, defaults = appearanceDefaults) {
     pomodoroBreak: Number(defaults.pomodoroBreak) || settings.pomodoroBreak,
     pomodoroLong: Number(defaults.pomodoroLong) || settings.pomodoroLong,
   };
-}
-
-export function applyAppearanceToAllAccounts(defaults = appearanceDefaults) {
-  if (!defaults) return 0;
-  const prefix = `${KEY}.account.`;
-  let count = 0;
-  try {
-    const keys = [];
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (key && (key.startsWith(prefix) || key === KEY || key === DEMO_KEY)) keys.push(key);
-    }
-    keys.forEach((key) => {
-      try {
-        const raw = localStorage.getItem(key);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object') return;
-        const next = normalize(parsed);
-        next.settings = withAppearanceDefaults(next.settings, defaults);
-        next.updatedAt = Date.now();
-        localStorage.setItem(key, JSON.stringify(next));
-        count += 1;
-      } catch (error) { console.warn('اعمال ظاهر پیش‌فرض روی یک حساب ممکن نشد', error); }
-    });
-  } catch (error) { console.warn('اعمال ظاهر پیش‌فرض ممکن نشد', error); }
-  if (accountId || demoMode) {
-    state = normalize({ ...state, settings: withAppearanceDefaults(state.settings, defaults) });
-    save();
-    emit();
-  }
-  return count;
-}
-
-function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return normalize(JSON.parse(raw));
-  } catch (e) {
-    console.warn('بارگذاری اطلاعات ناموفق بود', e);
-  }
-  const seeded = normalize(seed());
-  try { localStorage.setItem(KEY, JSON.stringify(seeded)); } catch (e) { /* ignore */ }
-  return seeded;
 }
 
 const subs = new Set();
@@ -383,7 +416,102 @@ function dispatchSyncEvent(name, detail = '') {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
-function scheduleRemoteSync() {
+function collectionSnapshot(source) {
+  const out = {};
+  MERGE_COLLECTIONS.forEach((key) => {
+    const map = {};
+    (source[key] || []).forEach((item) => {
+      if (item && item.id) map[item.id] = JSON.stringify(item);
+    });
+    out[key] = map;
+  });
+  return out;
+}
+
+function takeSnapshot() {
+  snapshot = { settings: JSON.stringify(state.settings), collections: collectionSnapshot(state) };
+}
+
+function addTombstone(key, id, at) {
+  if (!state.tombstones) state.tombstones = {};
+  if (!state.tombstones[key]) state.tombstones[key] = {};
+  state.tombstones[key][id] = at;
+}
+
+/* تغییرها را با نسخهٔ پیشین مقایسه می‌کند تا مهر زمانی هر رکورد و حذف‌ها ثبت شوند. */
+function markChanges() {
+  const now = Date.now();
+  let changed = false;
+  MERGE_COLLECTIONS.forEach((key) => {
+    const previous = snapshot.collections[key] || {};
+    const next = {};
+    (state[key] || []).forEach((item) => {
+      if (!item || !item.id) return;
+      let json = JSON.stringify(item);
+      if (previous[item.id] !== json) {
+        item.updatedAt = now;
+        json = JSON.stringify(item);
+        changed = true;
+      }
+      next[item.id] = json;
+    });
+    Object.keys(previous).forEach((id) => {
+      if (!(id in next)) {
+        addTombstone(key, id, now);
+        changed = true;
+      }
+    });
+    snapshot.collections[key] = next;
+  });
+  const settingsJson = JSON.stringify(state.settings);
+  if (snapshot.settings && snapshot.settings !== settingsJson) {
+    state.settingsUpdatedAt = now;
+    changed = true;
+  }
+  snapshot.settings = settingsJson;
+  if (changed) state.updatedAt = now;
+  return changed;
+}
+
+function contentKey(doc) {
+  return JSON.stringify({
+    settings: doc.settings,
+    settingsUpdatedAt: doc.settingsUpdatedAt,
+    projects: doc.projects,
+    tasks: doc.tasks,
+    habits: doc.habits,
+    notes: doc.notes,
+    goals: doc.goals,
+    sessions: doc.sessions,
+  });
+}
+
+function cache() {
+  try {
+    localStorage.setItem(accountId ? accountStorageKey() : KEY, JSON.stringify(state));
+    return true;
+  } catch (error) {
+    console.warn('ذخیره‌سازی محلی ناموفق بود', error);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('roozaneh:storage-error'));
+    return false;
+  }
+}
+
+function applyRemoteDoc(doc) {
+  const next = normalize(doc);
+  if (contentKey(next) === contentKey(state)) {
+    state.tombstones = next.tombstones;
+    takeSnapshot();
+    return false;
+  }
+  state = next;
+  takeSnapshot();
+  cache();
+  emit();
+  return true;
+}
+
+function scheduleRemoteSync(delay = 900) {
   if (!accountId || !remoteReady || !remoteSync || typeof remoteSync.save !== 'function') return;
   if (remoteTimer) clearTimeout(remoteTimer);
   const id = accountId;
@@ -391,74 +519,82 @@ function scheduleRemoteSync() {
   remoteTimer = setTimeout(() => {
     remoteTimer = null;
     if (accountId !== id || remoteSync !== sync) return;
-    const snapshot = JSON.parse(JSON.stringify(state));
-    Promise.resolve().then(() => sync.save(snapshot)).then(() => {
-      if (accountId === id && remoteSync === sync) dispatchSyncEvent('roozaneh:sync-status', 'saved');
-    }).catch((error) => {
-      if (accountId === id && remoteSync === sync) dispatchSyncEvent('roozaneh:sync-error', error && error.message || 'همگام‌سازی انجام نشد');
-    });
-  }, 650);
+    pushRemote(id, sync);
+  }, delay);
 }
 
-export function enterDemoMode() {
-  accountGeneration += 1;
-  if (remoteTimer) clearTimeout(remoteTimer);
-  remoteTimer = null;
-  accountId = null;
-  remoteSync = null;
-  remoteReady = false;
-  demoMode = true;
-
+async function pushRemote(id, sync) {
+  const doc = JSON.parse(JSON.stringify(state));
+  dispatchSyncEvent('roozaneh:sync-status', 'saving');
   try {
-    const cached = localStorage.getItem(DEMO_KEY);
-    if (cached) {
-      state = normalize(JSON.parse(cached));
-    } else {
-      const fresh = seed();
-      fresh.settings = withAppearanceDefaults(fresh.settings);
-      state = normalize(fresh);
-    }
+    const result = await sync.save(doc);
+    if (accountId !== id || remoteSync !== sync) return;
+    pendingPush = false;
+    retryStep = 0;
+    if (result && result.doc) applyRemoteDoc(result.doc);
+    dispatchSyncEvent('roozaneh:sync-status', 'saved');
   } catch (error) {
-    console.warn('بارگذاری داده‌های آزمایشی ناموفق بود', error);
-    const fresh = seed();
-    fresh.settings = withAppearanceDefaults(fresh.settings);
-    state = normalize(fresh);
+    if (accountId !== id || remoteSync !== sync) return;
+    pendingPush = true;
+    dispatchSyncEvent('roozaneh:sync-error', (error && error.message) || 'همگام‌سازی انجام نشد');
+    const blocked = Boolean(error && error.status === 403);
+    dispatchSyncEvent('roozaneh:sync-status', blocked ? 'blocked' : 'offline');
+    // تا وقتی دسترسی بسته است (اشتراک فعال نیست) تلاش تکراری بی‌فایده است
+    if (blocked) return;
+    const waits = [15000, 45000, 120000];
+    const wait = waits[Math.min(retryStep, waits.length - 1)];
+    retryStep += 1;
+    if (remoteTimer) clearTimeout(remoteTimer);
+    remoteTimer = setTimeout(() => {
+      remoteTimer = null;
+      if (accountId === id && remoteSync === sync) pushRemote(id, sync);
+    }, wait);
   }
-  save();
-  emit();
-  return true;
+}
+
+/* گرفتن تازه‌ترین نسخهٔ سرور و ادغام آن با تغییرهای محلی */
+export async function pullRemote() {
+  if (!accountId || !remoteReady || !remoteSync || typeof remoteSync.load !== 'function') return false;
+  const id = accountId;
+  try {
+    const remote = await remoteSync.load();
+    if (accountId !== id) return false;
+    if (!remote || !remote.state) return false;
+    const merged = mergeDoc(state, remote.state);
+    const changed = applyRemoteDoc(merged);
+    if (pendingPush) scheduleRemoteSync(400);
+    return changed;
+  } catch (error) {
+    dispatchSyncEvent('roozaneh:sync-error', (error && error.message) || 'دریافت اطلاعات انجام نشد');
+    return false;
+  }
 }
 
 export async function connectAccount(id, sync) {
   if (!id) throw new Error('شناسهٔ حساب معتبر نیست.');
-  demoMode = false;
   const generation = ++accountGeneration;
   if (remoteTimer) clearTimeout(remoteTimer);
+  remoteTimer = null;
+  retryStep = 0;
   accountId = String(id);
   remoteSync = sync || null;
   remoteReady = false;
+  pendingPush = false;
 
-  const remote = remoteSync && typeof remoteSync.load === 'function' ? await remoteSync.load() : null;
+  let remote = null;
+  if (remoteSync && typeof remoteSync.load === 'function') {
+    try {
+      remote = await remoteSync.load();
+    } catch (error) {
+      console.warn('دریافت داده‌های حساب از سرور ممکن نشد', error);
+      remote = null;
+    }
+  }
   if (generation !== accountGeneration) return false;
 
   let nextState = null;
-  if (remote && remote.state) {
-    nextState = normalize(remote.state);
-  } else {
-    try {
-      const cached = localStorage.getItem(accountStorageKey());
-      if (cached) nextState = normalize(JSON.parse(cached));
-    } catch (e) { console.warn('بارگذاری نسخهٔ محلی حساب ناموفق بود', e); }
-  }
-
-  try {
-    if (!localStorage.getItem(LEGACY_MIGRATION_KEY)) {
-      const legacy = localStorage.getItem(KEY);
-      if (!nextState && legacy) nextState = normalize(JSON.parse(legacy));
-      localStorage.setItem(LEGACY_MIGRATION_KEY, String(id));
-      localStorage.removeItem(KEY);
-    }
-  } catch (e) { console.warn('انتقال داده‌های قدیمی ممکن نشد', e); }
+  if (remote && remote.state) nextState = normalize(remote.state);
+  if (!nextState) nextState = readCache(accountStorageKey());
   if (!nextState) {
     const fresh = seed();
     fresh.settings = withAppearanceDefaults(fresh.settings);
@@ -466,10 +602,11 @@ export async function connectAccount(id, sync) {
   }
 
   state = nextState;
-  save();
+  takeSnapshot();
+  cache();
   emit();
   remoteReady = true;
-  if (!remote || !remote.state) scheduleRemoteSync();
+  if (!remote || !remote.state) scheduleRemoteSync(0);
   return true;
 }
 
@@ -477,23 +614,19 @@ export function disconnectAccount() {
   accountGeneration += 1;
   if (remoteTimer) clearTimeout(remoteTimer);
   remoteTimer = null;
+  retryStep = 0;
+  pendingPush = false;
   accountId = null;
-  demoMode = false;
   remoteSync = null;
   remoteReady = false;
   state = normalize(emptyShape());
+  takeSnapshot();
   emit();
 }
 
 export function save() {
-  let saved = true;
-  try {
-    localStorage.setItem(demoMode ? DEMO_KEY : (accountId ? accountStorageKey() : KEY), JSON.stringify(state));
-  } catch (e) {
-    saved = false;
-    console.warn('ذخیره‌سازی ناموفق بود', e);
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event('roozaneh:storage-error'));
-  }
+  markChanges();
+  const saved = cache();
   scheduleRemoteSync();
   return saved;
 }
@@ -520,12 +653,17 @@ export function addTask(data = {}) {
     subtasks: [],
     repeat: 'none',
     due: todayIso(),
+    time: '',
+    remindOffset: state.settings.defaultReminder,
+    remindAt: 0,
+    blockedBy: [],
     estimate: 0,
     createdAt: Date.now(),
     doneAt: null,
     order: state.tasks.length,
     ...data,
   };
+  t.remindAt = t.remindAt || computeRemindAt(t.due, t.time, t.remindOffset);
   mutate((s) => { s.tasks.unshift(t); });
   return t;
 }
@@ -533,12 +671,21 @@ export function addTask(data = {}) {
 export function updateTask(id, patch) {
   mutate((s) => {
     const t = s.tasks.find((x) => x.id === id);
-    if (t) Object.assign(t, patch);
+    if (!t) return;
+    Object.assign(t, patch);
+    if ('due' in patch || 'time' in patch || 'remindOffset' in patch) {
+      t.remindAt = computeRemindAt(t.due, t.time, t.remindOffset);
+    }
   });
 }
 
 export function deleteTask(id) {
-  mutate((s) => { s.tasks = s.tasks.filter((x) => x.id !== id); });
+  mutate((s) => {
+    s.tasks = s.tasks.filter((x) => x.id !== id);
+    s.tasks.forEach((t) => {
+      if (Array.isArray(t.blockedBy) && t.blockedBy.includes(id)) t.blockedBy = t.blockedBy.filter((x) => x !== id);
+    });
+  });
 }
 
 export function nextRepeatDate(iso, repeat) {
@@ -555,13 +702,15 @@ export function setTaskDone(id, done) {
     if (!t) return;
     if (done) {
       if (t.repeat !== 'none' && t.due) {
+        const nextDue = nextRepeatDate(t.due, t.repeat);
         const clone = {
           ...t,
           id: uid('tsk'),
           status: 'todo',
           doneAt: null,
           createdAt: Date.now(),
-          due: nextRepeatDate(t.due, t.repeat),
+          due: nextDue,
+          remindAt: computeRemindAt(nextDue, t.time, t.remindOffset),
           subtasks: (t.subtasks || []).map((x) => ({ ...x, done: false })),
         };
         s.tasks.unshift(clone);
@@ -622,10 +771,67 @@ export function sortTasks(list) {
   });
 }
 
+/* ---------------- وابستگی کارها ---------------- */
+
+export function blockersOf(task) {
+  if (!task || !Array.isArray(task.blockedBy)) return [];
+  return task.blockedBy.map((id) => taskById(id)).filter(Boolean);
+}
+
+export function isBlocked(task) {
+  return blockersOf(task).some((blocker) => blocker.status !== 'done');
+}
+
+export function blockedByTitles(task) {
+  return blockersOf(task).filter((blocker) => blocker.status !== 'done').map((blocker) => blocker.title);
+}
+
+/* ---------------- یادآوری ---------------- */
+
+export function computeRemindAt(due, time, offsetMinutes) {
+  if (!due || !isValidIso(due)) return 0;
+  const offset = Number(offsetMinutes);
+  if (!Number.isFinite(offset) || offset < 0) return 0;
+  const [hh, mm] = (safeTime(time) || '09:00').split(':').map(Number);
+  const [y, m, d] = due.split('-').map(Number);
+  const at = new Date(y, m - 1, d, hh, mm, 0, 0).getTime() - offset * 60000;
+  return at > 0 ? at : 0;
+}
+
+export function upcomingReminders(withinMs = 7 * 86400000) {
+  const now = Date.now();
+  return state.tasks
+    .filter((task) => task.status !== 'done' && task.remindAt > now && task.remindAt <= now + withinMs)
+    .sort((a, b) => a.remindAt - b.remindAt);
+}
+
 /* ---------------- پروژه‌ها ---------------- */
 
+export function projectStats(projectId) {
+  const list = state.tasks.filter((t) => t.projectId === projectId);
+  const done = list.filter((t) => t.status === 'done').length;
+  return {
+    total: list.length,
+    done,
+    open: list.length - done,
+    percent: list.length ? Math.round((done / list.length) * 100) : 0,
+    overdue: list.filter((t) => t.status !== 'done' && t.due && t.due < todayIso()).length,
+  };
+}
+
 export function addProject(data = {}) {
-  const p = { id: uid('prj'), name: 'پروژه جدید', color: PALETTE[state.projects.length % PALETTE.length], order: state.projects.length, ...data };
+  const p = {
+    id: uid('prj'),
+    name: 'پروژه جدید',
+    color: PALETTE[state.projects.length % PALETTE.length],
+    order: state.projects.length,
+    description: '',
+    deadline: '',
+    status: 'active',
+    archived: false,
+    createdAt: Date.now(),
+    ...data,
+  };
   mutate((s) => { s.projects.push(p); });
   return p;
 }
@@ -750,30 +956,71 @@ export function exportJSON() {
   return JSON.stringify(state, null, 2);
 }
 
-export function importJSON(text) {
+export function backupSummary(text) {
   const content = String(text ?? '');
   if (content.length > MAX_BACKUP_BYTES) throw new Error('فایل پشتیبان بیش از حد بزرگ است');
-  const parsed = JSON.parse(content);
+  let parsed;
+  try { parsed = JSON.parse(content); } catch { throw new Error('فایل پشتیبان خوانده نشد؛ ساختار JSON آن معتبر نیست.'); }
   const collections = ['projects', 'tasks', 'habits', 'notes', 'goals', 'sessions'];
-  if (!isRecord(parsed) || parsed.version !== 1 || !collections.every((key) => Array.isArray(parsed[key]))) {
-    throw new Error('ساختار فایل معتبر نیست');
+  if (!isRecord(parsed) || !collections.every((key) => Array.isArray(parsed[key]))) {
+    throw new Error('ساختار فایل پشتیبان معتبر نیست؛ این فایل از روزانه گرفته نشده است.');
   }
-  state = normalize(parsed);
+  const counts = {};
+  collections.forEach((key) => { counts[key] = parsed[key].length; });
+  return { counts, updatedAt: Number(parsed.updatedAt) || 0 };
+}
+
+export function importJSON(text, { merge = false } = {}) {
+  const summary = backupSummary(text);
+  const parsed = normalize(JSON.parse(String(text)));
+  if (merge) {
+    state = normalize(mergeDoc(state, parsed));
+  } else {
+    state = parsed;
+    state.tombstones = {};
+  }
+  takeSnapshot();
   const saved = save();
   emit();
-  return saved;
+  return { saved, summary };
+}
+
+export function exportCSV() {
+  const quote = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const rows = [[
+    'عنوان', 'وضعیت', 'اولویت', 'پروژه', 'موعد', 'ساعت', 'یادآوری', 'برچسب‌ها', 'توضیحات', 'ساخته‌شده',
+  ]];
+  [...state.tasks].sort(sortTasks).forEach((task) => {
+    const project = projectOf(task.projectId);
+    rows.push([
+      task.title,
+      statusOf(task.status).label,
+      priorityOf(task.priority).label,
+      project ? project.name : '',
+      task.due || '',
+      task.time || '',
+      task.remindAt ? new Date(task.remindAt).toISOString() : '',
+      (task.tags || []).join(' | '),
+      task.note || '',
+      task.createdAt ? new Date(task.createdAt).toISOString() : '',
+    ]);
+  });
+  return `\ufeff${rows.map((row) => row.map(quote).join(',')).join('\r\n')}`;
 }
 
 export function resetAll() {
   state = normalize(seed());
+  takeSnapshot();
   save();
   emit();
 }
 
 export function clearAll() {
   const s = emptyShape();
-  s.projects = [{ id: uid('prj'), name: 'شخصی', color: '#2dd4bf', order: 0 }];
+  s.projects = [{ id: uid('prj'), name: 'شخصی', color: '#2dd4bf', order: 0, description: '', status: 'active' }];
   state = normalize(s);
+  state.tombstones = {};
+  takeSnapshot();
   save();
   emit();
 }

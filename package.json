@@ -1,0 +1,18 @@
+{
+  "name": "roozaneh",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "روزانه — دستیار مدیریت کارها، عادت‌ها، تمرکز و اشتراک",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "pg": "8.13.1",
+    "web-push": "3.6.7"
+  }
+}

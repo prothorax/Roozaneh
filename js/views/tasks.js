@@ -11,6 +11,11 @@ import { openTaskModal, openProjectModal } from '../forms.js';
 
 const filters = { q: '', project: 'all', priority: 'all', status: 'open' };
 
+/* از بخش پروژه‌ها برای دیدن کارهای یک پروژه */
+export function setProjectFilter(projectId) {
+  filters.project = projectId === undefined || projectId === null ? 'all' : projectId;
+}
+
 const STATUS_FILTERS = [
   { value: 'open', label: 'باز (انجام‌نشده)' },
   { value: 'todo', label: 'در انتظار' },

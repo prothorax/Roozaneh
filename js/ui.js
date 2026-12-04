@@ -249,6 +249,9 @@ function fieldHTML(f) {
     case 'date':
       control = dateFieldHTML(f.name, v);
       break;
+    case 'time':
+      control = `<input id="${id}" type="time" name="${esc(f.name)}" value="${esc(v)}" dir="ltr">`;
+      break;
     case 'number':
       control = `<input id="${id}" type="number" name="${esc(f.name)}" value="${esc(v)}" ${f.min != null ? `min="${f.min}"` : ''} ${f.max != null ? `max="${f.max}"` : ''} step="${f.step ?? 1}" inputmode="numeric">`;
       break;

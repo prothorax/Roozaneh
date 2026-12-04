@@ -2,12 +2,11 @@
 import { esc, toFa } from '../util.js';
 import { icon, confirmDialog, toast, openModal } from '../ui.js';
 import {
-  getAppSettings, saveAppSettings, listAccounts, addAccount, setAccountPassword,
-  setAccountRole, setAccountActive, removeAccount,
+  getAppSettings, saveAppSettings, listAccounts, refreshAccounts, addAccount, setAccountPassword,
+  setAccountRole, setAccountActive, removeAccount, applyAppearanceToAllAccounts,
 } from '../auth.js';
-import { emit, deleteAccountStorage, applyAppearanceToAllAccounts } from '../store.js';
+import { emit, deleteAccountStorage } from '../store.js';
 import { PASSWORD_HINT } from '../password.js';
-import { deleteReceiptsForAccount } from '../subscriptions.js';
 import {
   subscriptionUserChip, subscriptionUserButtons, subscriptionsAdminHTML, subscriptionAdminActions,
 } from './admin-subscriptions.js';
@@ -46,7 +45,7 @@ const WEEK_STARTS = [
 const IMAGE_MAX_BYTES = 400 * 1024;
 const FILE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
 const DEFAULT_PATCH = {
-  appName: '', tagline: '', brandText: '', logoImage: '', iconImage: '',
+  appName: 'روزانه', tagline: 'برنامه‌ریزی روزمره، کنار دست شما', brandText: 'روز', logoImage: '', iconImage: '',
   registrationEnabled: true, announcement: '',
   defaultTheme: 'dark', defaultAccent: 'mint', defaultFontFamily: 'vazirmatn',
   defaultFontScale: 1, defaultLineSpacing: 'normal', defaultWeekStart: 'sat',
@@ -56,8 +55,8 @@ const DEFAULT_PATCH = {
 
 const value = (id) => document.getElementById(id)?.value || '';
 
-function broadcastConfig() {
-  window.dispatchEvent(new CustomEvent('roozaneh:config-updated', { detail: getAppSettings() }));
+function broadcastConfig(config) {
+  window.dispatchEvent(new CustomEvent('roozaneh:config-updated', { detail: config || getAppSettings() }));
 }
 
 function download(name, text) {
@@ -78,20 +77,6 @@ function download(name, text) {
   }
 }
 
-function storageInfo() {
-  let keys = 0;
-  let chars = 0;
-  try {
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i) || '';
-      if (!key.startsWith('roozaneh.')) continue;
-      keys += 1;
-      chars += (localStorage.getItem(key) || '').length;
-    }
-  } catch { /* ignore */ }
-  return { keys, kb: Math.round(chars / 1024) };
-}
-
 function optionsHTML(items, selected, numeric = false) {
   return items.map((item) => {
     const itemValue = numeric ? String(item.value) : item.key;
@@ -110,10 +95,10 @@ function bindImageInput(root, selector, key, successText) {
     if (!/^image\//.test(file.type)) { toast('فایل انتخابی تصویر نیست', 'error'); return; }
     if (file.size > IMAGE_MAX_BYTES) { toast('حجم تصویر نباید بیشتر از ۴۰۰ کیلوبایت باشد', 'error'); return; }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
-        saveAppSettings({ [key]: String(reader.result) });
-        broadcastConfig();
+        const config = await saveAppSettings({ [key]: String(reader.result) });
+        broadcastConfig(config);
         toast(successText);
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
@@ -154,7 +139,7 @@ function brandHTML(settings) {
           ${settings.iconImage ? '<button class="btn ghost sm" type="button" data-act="admin:clearIcon">حذف آیکون</button>' : ''}
         </div>
       </div>
-      <div class="row wrap"><button class="btn primary" type="button" data-act="admin:saveBrand">ذخیرهٔ هویت برنامه</button><span class="small muted">تصویرها روی همین دستگاه ذخیره می‌شوند؛ حداکثر ۴۰۰ کیلوبایت.</span></div>
+      <div class="row wrap"><button class="btn primary" type="button" data-act="admin:saveBrand">ذخیرهٔ هویت برنامه</button><span class="small muted">تصویرها روی سرور ذخیره می‌شوند؛ حداکثر ۴۰۰ کیلوبایت.</span></div>
     </div>
   </section>`;
 }
@@ -162,7 +147,7 @@ function brandHTML(settings) {
 function usersHTML() {
   const users = listAccounts();
   const rows = users.map((user) => `<article class="admin-user">
-    <div class="admin-user-info"><strong>${esc(user.fullName || 'بدون نام')}</strong><span dir="ltr">${esc(user.identifier)}</span><span>${user.kind === 'email' ? 'ایمیل' : 'شمارهٔ همراه'}</span></div>
+    <div class="admin-user-info"><strong>${esc(user.full_name || 'بدون نام')}</strong><span dir="ltr">${esc(user.identifier)}</span><span>${user.kind === 'email' ? 'ایمیل' : 'شمارهٔ همراه'}</span></div>
     <div class="admin-user-meta">
       <span class="chip ${user.role === 'admin' ? 'on' : ''}">${user.role === 'admin' ? 'مدیر' : 'کاربر'}</span>
       <span class="chip ${user.active ? 'good' : 'danger'}">${user.active ? 'فعال' : 'غیرفعال'}</span>
@@ -178,7 +163,9 @@ function usersHTML() {
     </div>
   </article>`).join('');
   return `<section class="card">
-    <div class="card-head"><div class="card-title">${icon('inbox', 16)} کاربران</div><div class="card-actions"><span class="chip">${toFa(users.length)} حساب</span></div></div>
+    <div class="card-head"><div class="card-title">${icon('inbox', 16)} کاربران</div>
+      <div class="card-actions"><span class="chip">${toFa(users.length)} حساب</span>
+        <button class="btn ghost sm" type="button" data-act="admin:refresh">${icon('reset', 14)} به‌روزرسانی</button></div></div>
     <div class="card-body">
       <form id="adminAddUser" class="form-grid" autocomplete="off">
         <label class="field"><span class="field-label">نام کاربر</span><input name="full_name" type="text" required maxlength="80"></label>
@@ -190,7 +177,7 @@ function usersHTML() {
       </form>
       <div class="divider"></div>
       ${rows || '<div class="empty">هنوز حسابی ساخته نشده است.</div>'}
-      <p class="small muted">حساب‌ها و رمزها فقط روی همین دستگاه می‌مانند و مدیر به کارها و یادداشت‌های کاربران دسترسی ندارد.</p>
+      <p class="small muted">حساب‌ها روی سرور ذخیره می‌شوند و مدیر به کارها، یادداشت‌ها و داده‌های شخصی کاربران دسترسی ندارد.</p>
     </div>
   </section>`;
 }
@@ -212,7 +199,7 @@ function defaultsHTML(settings) {
   return `<section class="card">
     <div class="card-head"><div class="card-title">${icon('layers', 16)} ظاهر و پیش‌فرض‌ها</div><div class="card-actions"><span class="chip">حساب‌های تازه</span></div></div>
     <div class="card-body">
-      <p class="small muted">این مقادیر برای حساب‌های تازه به کار می‌رود. با دکمهٔ «اعمال روی همه» می‌توانید همین ظاهر را روی حساب‌های موجودِ این دستگاه هم بگذارید.</p>
+      <p class="small muted">این مقادیر برای حساب‌های تازه به کار می‌رود. با دکمهٔ «اعمال روی همه» می‌توانید همین ظاهر را روی حساب‌های موجود هم بگذارید.</p>
       <div class="form-grid">
         <label class="field"><span class="field-label">تم</span><select id="adminDefaultTheme">${optionsHTML(THEMES, settings.defaultTheme)}</select></label>
         <label class="field"><span class="field-label">رنگ اصلی</span><select id="adminDefaultAccent">${optionsHTML(ACCENTS, settings.defaultAccent)}</select></label>
@@ -235,15 +222,15 @@ function defaultsHTML(settings) {
 function dataHTML() {
   const users = listAccounts();
   const admins = users.filter((user) => user.role === 'admin').length;
-  const storage = storageInfo();
+  const active = users.filter((user) => user.active).length;
   return `<section class="card">
     <div class="card-head"><div class="card-title">${icon('download', 16)} داده و پشتیبان</div></div>
     <div class="card-body">
       <div class="admin-stats">
         <span class="chip">${toFa(users.length)} کاربر</span>
         <span class="chip">${toFa(admins)} مدیر</span>
-        <span class="chip">${toFa(storage.keys)} کلید ذخیره‌شده</span>
-        <span class="chip">${toFa(storage.kb)} کیلوبایت</span>
+        <span class="chip">${toFa(active)} فعال</span>
+        <span class="chip">داده‌ها روی سرور</span>
       </div>
       <div class="set-row">
         <div class="set-label"><strong>پشتیبان تنظیمات</strong><span>خروجی JSON از هویت برنامه و تنظیمات مدیریت</span></div>
@@ -258,7 +245,7 @@ function dataHTML() {
         <div class="set-label"><strong>بازگشت به تنظیمات پیش‌فرض</strong><span>نام، لوگو، آیکون و تنظیمات مدیریت پاک می‌شود</span></div>
         <button class="btn danger sm" type="button" data-act="admin:resetSettings">${icon('reset', 15)} بازنشانی</button>
       </div>
-      <p class="small muted">داده‌های هر کاربر (کارها، عادت‌ها، یادداشت‌ها) از «تنظیمات ← داده‌ها» در حساب خودش پشتیبان گرفته می‌شود.</p>
+      <p class="small muted">دادهٔ هر کاربر (کارها، عادت‌ها، یادداشت‌ها) در پایگاه‌دادهٔ سرور نگه داشته می‌شود و کاربر می‌تواند از «تنظیمات ← داده‌ها» پشتیبان بگیرد.</p>
     </div>
   </section>`;
 }
@@ -295,6 +282,7 @@ export const admin = {
           emit();
         } catch (error) {
           toast(error.message, 'error', 5000);
+        } finally {
           button.disabled = false;
         }
       });
@@ -308,12 +296,12 @@ export const admin = {
         importer.value = '';
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = () => {
+        reader.onload = async () => {
           try {
             const parsed = JSON.parse(String(reader.result));
             if (!parsed || typeof parsed !== 'object') throw new Error('ساختار فایل معتبر نیست');
-            saveAppSettings(parsed);
-            broadcastConfig();
+            const config = await saveAppSettings(parsed);
+            broadcastConfig(config);
             toast('تنظیمات بازگردانی شد');
             emit();
           } catch (error) { toast(error.message || 'فایل معتبر نیست', 'error', 5000); }
@@ -326,46 +314,53 @@ export const admin = {
 
   actions: {
     ...subscriptionAdminActions,
-    'admin:saveBrand': () => {
+    'admin:refresh': async () => {
       try {
-        saveAppSettings({ appName: value('adminAppName'), tagline: value('adminTagline'), brandText: value('adminBrandText') });
-        broadcastConfig();
+        await refreshAccounts();
+        toast('فهرست کاربران به‌روز شد');
+        emit();
+      } catch (error) { toast(error.message, 'error', 5000); }
+    },
+    'admin:saveBrand': async () => {
+      try {
+        const config = await saveAppSettings({ appName: value('adminAppName'), tagline: value('adminTagline'), brandText: value('adminBrandText') });
+        broadcastConfig(config);
         toast('هویت برنامه ذخیره شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
     'admin:pickLogo': () => document.getElementById('adminLogoFile')?.click(),
     'admin:pickIcon': () => document.getElementById('adminIconFile')?.click(),
-    'admin:clearLogo': () => {
+    'admin:clearLogo': async () => {
       try {
-        saveAppSettings({ logoImage: '' });
-        broadcastConfig();
+        const config = await saveAppSettings({ logoImage: '' });
+        broadcastConfig(config);
         toast('لوگو حذف شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
-    'admin:clearIcon': () => {
+    'admin:clearIcon': async () => {
       try {
-        saveAppSettings({ iconImage: '' });
-        broadcastConfig();
+        const config = await saveAppSettings({ iconImage: '' });
+        broadcastConfig(config);
         toast('آیکون برنامه حذف شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
-    'admin:saveGeneral': () => {
+    'admin:saveGeneral': async () => {
       try {
-        saveAppSettings({
+        const config = await saveAppSettings({
           registrationEnabled: Boolean(document.getElementById('adminRegistration')?.checked),
           announcement: value('adminAnnouncement'),
         });
-        broadcastConfig();
+        broadcastConfig(config);
         toast('تنظیمات عمومی ذخیره شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
-    'admin:saveDefaults': () => {
+    'admin:saveDefaults': async () => {
       try {
-        saveAppSettings({
+        const config = await saveAppSettings({
           defaultTheme: value('adminDefaultTheme'),
           defaultAccent: value('adminDefaultAccent'),
           defaultFontFamily: value('adminDefaultFontFamily'),
@@ -376,61 +371,68 @@ export const admin = {
           pomodoroBreak: value('adminPomodoroBreak'),
           pomodoroLong: value('adminPomodoroLong'),
         });
-        broadcastConfig();
+        broadcastConfig(config);
         toast('پیش‌فرض‌ها ذخیره شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
-    'admin:applyDefaults': () => {
-      const count = applyAppearanceToAllAccounts(getAppSettings());
-      toast(count ? `ظاهر پیش‌فرض روی ${toFa(count)} فضای ذخیره‌شده اعمال شد` : 'برای اعمال، اول پیش‌فرض‌ها را ذخیره کنید');
-      emit();
-    },
-    'admin:toggleActive': ({ id, active }) => {
+    'admin:applyDefaults': async () => {
       try {
-        setAccountActive(id, active === 'true');
+        const count = await applyAppearanceToAllAccounts(getAppSettings());
+        toast(count ? `ظاهر پیش‌فرض روی ${toFa(count)} حساب اعمال شد` : 'برای اعمال، اول پیش‌فرض‌ها را ذخیره کنید');
+        emit();
+      } catch (error) { toast(error.message, 'error', 5000); }
+    },
+    'admin:toggleActive': async ({ id, active }) => {
+      try {
+        await setAccountActive(id, active === 'true');
         toast(active === 'true' ? 'حساب کاربر فعال شد' : 'حساب کاربر غیرفعال شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
-    'admin:toggleRole': ({ id, role }) => {
+    'admin:toggleRole': async ({ id, role }) => {
       try {
-        setAccountRole(id, role);
+        await setAccountRole(id, role);
         toast(role === 'admin' ? 'نقش مدیر اعطا شد' : 'نقش مدیر برداشته شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
     },
     'admin:resetPassword': ({ id }) => {
       const user = listAccounts().find((item) => item.id === id);
-      const label = user ? (user.fullName || user.identifier) : 'این حساب';
+      const label = user ? (user.full_name || user.identifier) : 'این حساب';
       openModal({
         title: 'تغییر رمز عبور',
         body: `<p class="small muted">رمز تازه برای «${esc(label)}»</p>
           <label class="field"><span class="field-label">رمز عبور تازه</span><input id="adminNewPassword" type="password" autocomplete="new-password" maxlength="256" dir="ltr" data-pw-check><span class="form-hint">${PASSWORD_HINT}</span></label>
-          <label class="field"><span class="field-label">تکرار رمز تازه</span><input id="adminNewPasswordConfirm" type="password" autocomplete="new-password" maxlength="256" dir="ltr" data-pw-confirm></label>`,
+          <label class="field"><span class="field-label">تکرار رمز تازه</span><input id="adminNewPasswordConfirm" type="password" autocomplete="new-password" maxlength="256" dir="ltr" data-pw-confirm></label>
+          <p class="form-hint">با تغییر رمز، نشست‌های فعلی این کاربر بسته می‌شوند.</p>`,
         footer: '<span class="grow"></span><button class="btn ghost" data-close type="button">انصراف</button><button class="btn primary" data-save type="button">ذخیرهٔ رمز</button>',
         onInit(root, close) {
-          root.querySelector('[data-save]').addEventListener('click', async () => {
+          root.querySelector('[data-save]').addEventListener('click', async (event) => {
+            const button = event.currentTarget;
             const pass = root.querySelector('#adminNewPassword').value;
             const confirm = root.querySelector('#adminNewPasswordConfirm').value;
             if (pass !== confirm) { toast('رمز و تکرار آن یکسان نیستند', 'error'); return; }
+            button.disabled = true;
             try {
               await setAccountPassword(id, pass);
               close();
               toast('رمز عبور تغییر کرد');
-            } catch (error) { toast(error.message, 'error', 6000); }
+            } catch (error) {
+              toast(error.message, 'error', 6000);
+              button.disabled = false;
+            }
           });
         },
       });
     },
     'admin:deleteUser': async ({ id }) => {
       const user = listAccounts().find((item) => item.id === id);
-      const label = user ? (user.fullName || user.identifier) : 'این حساب';
+      const label = user ? (user.full_name || user.identifier) : 'این حساب';
       if (!await confirmDialog(`حساب ${label} و همهٔ اطلاعات همان حساب برای همیشه حذف شود؟`, { title: 'حذف حساب', okLabel: 'حذف کامل' })) return;
       try {
-        removeAccount(id);
+        await removeAccount(id);
         deleteAccountStorage(id);
-        deleteReceiptsForAccount(id);
         toast('حساب و داده‌های آن حذف شدند');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }
@@ -442,8 +444,8 @@ export const admin = {
     'admin:resetSettings': async () => {
       if (!await confirmDialog('تنظیمات مدیریت به حالت پیش‌فرض برگردد؟ نام، لوگو، آیکون و پیام عمومی پاک می‌شوند.', { title: 'بازنشانی تنظیمات', okLabel: 'بازنشانی' })) return;
       try {
-        saveAppSettings(DEFAULT_PATCH);
-        broadcastConfig();
+        const config = await saveAppSettings(DEFAULT_PATCH);
+        broadcastConfig(config);
         toast('تنظیمات بازنشانی شد');
         emit();
       } catch (error) { toast(error.message, 'error', 5000); }

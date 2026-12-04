@@ -1,7 +1,7 @@
 /* بخش اشتراک در مدیریت: کارت به کارت، پلن‌ها، فیش‌های واریزی و اشتراک کاربران */
 import { esc, toFa } from '../util.js';
 import { icon, toast, confirmDialog, openModal } from '../ui.js';
-import { getAppSettings, saveAppSettings, listAccounts } from '../auth.js';
+import { getAppSettings, saveAppSettings, listAccounts, refreshAccounts } from '../auth.js';
 import { emit } from '../store.js';
 import {
   listPlans, savePlan, deletePlan, listReceipts, approveReceipt, rejectReceipt, deleteReceipt,
@@ -14,8 +14,8 @@ const latinDigits = (text) => String(text || '')
   .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
   .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 const cardGroups = (digits) => String(digits || '').replace(/(\d{4})(?=\d)/g, '$1 ');
-const broadcastConfig = () => window.dispatchEvent(new CustomEvent('roozaneh:config-updated', { detail: getAppSettings() }));
-const userLabel = (user) => (user ? (user.fullName || user.identifier) : 'حساب حذف‌شده');
+const broadcastConfig = (config) => window.dispatchEvent(new CustomEvent('roozaneh:config-updated', { detail: config || getAppSettings() }));
+const userLabel = (user) => (user ? (user.full_name || user.identifier) : 'حساب حذف‌شده');
 
 /* برای هر ردیف کاربر در بخش کاربران */
 export function subscriptionUserChip(user) {
@@ -46,7 +46,7 @@ function paymentHTML(settings) {
         <label class="field"><span class="field-label">شبا (اختیاری)</span><input id="subsIban" type="text" dir="ltr" maxlength="34" value="${esc(settings.paymentIban)}"></label>
         <label class="field full"><span class="field-label">توضیح پرداخت (اختیاری)</span><textarea id="subsNote" rows="2" maxlength="300">${esc(settings.paymentNote)}</textarea></label>
         <label class="toggle admin-toggle full"><input id="subsRequired" type="checkbox" ${settings.subscriptionRequired ? 'checked' : ''}><span class="track"></span><span class="small">استفاده از برنامه فقط با اشتراک فعال (برای کاربران عادی)</span></label>
-        <label class="field"><span class="field-label">مدت اشتراک آزمایشی (روز)</span><input id="subsTrialDays" type="text" inputmode="numeric" dir="ltr" maxlength="3" value="${settings.trialDays}"><span class="form-hint">۰ یعنی اشتراک آزمایشی غیرفعال است؛ کاربران جدید برای همین مدت به صورت رایگان استفاده می‌کنند.</span></label>
+        <label class="field"><span class="field-label">مدت اشتراک آزمایشی (روز)</span><input id="subsTrialDays" type="text" inputmode="numeric" dir="ltr" maxlength="3" value="${settings.trialDays}"><span class="form-hint">۰ یعنی اشتراک آزمایشی غیرفعال است؛ کاربران جدید برای همین مدت رایگان استفاده می‌کنند.</span></label>
       </div>
       <div class="row wrap"><button class="btn primary" type="button" data-act="subs:savePayment">ذخیرهٔ اطلاعات پرداخت</button>
         <span class="small muted">اطلاعات کارت به کاربرانی که پلن را انتخاب می‌کنند نشان داده می‌شود.</span></div>
@@ -98,7 +98,7 @@ function receiptsHTML() {
     <div class="card-head"><div class="card-title">${icon('inbox', 16)} فیش‌های واریزی</div>
       <div class="card-actions"><span class="chip ${pending ? 'warn' : ''}">${toFa(pending)} در انتظار</span></div></div>
     <div class="card-body">
-      <p class="small muted">تصویر فیش را بزرگ کنید، مبلغ و کد پیگیری را بررسی کنید و سپس تأیید کنید. با تأیید، اشتراک کاربر فعال می‌شود.</p>
+      <p class="small muted">تصویر فیش را بزرگ کنید، مبلغ و کد پیگیری را بررسی کنید و سپس تأیید کنید. با تأیید، اشتراک کاربر فعال و به او اعلان داده می‌شود.</p>
       ${rows || '<div class="empty">فیشی ثبت نشده است.</div>'}
     </div>
   </section>`;
@@ -120,9 +120,11 @@ function openPlanModal(plan = null) {
     </div>`,
     footer: '<span class="grow"></span><button class="btn ghost" data-close type="button">انصراف</button><button class="btn primary" data-save type="button">ذخیره</button>',
     onInit(root, close) {
-      root.querySelector('[data-save]').addEventListener('click', () => {
+      root.querySelector('[data-save]').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
         try {
-          savePlan({
+          await savePlan({
             id: plan ? plan.id : '',
             name: root.querySelector('#planName').value,
             price: root.querySelector('#planPrice').value,
@@ -133,7 +135,10 @@ function openPlanModal(plan = null) {
           close();
           toast('پلن ذخیره شد');
           emit();
-        } catch (error) { toast(error.message, 'error', 5000); }
+        } catch (error) {
+          toast(error.message, 'error', 5000);
+          button.disabled = false;
+        }
       });
     },
   });
@@ -145,13 +150,18 @@ function openRejectModal(id) {
     body: '<label class="field"><span class="field-label">دلیل رد (اختیاری)</span><input id="rejectReason" type="text" maxlength="200"></label>',
     footer: '<span class="grow"></span><button class="btn ghost" data-close type="button">انصراف</button><button class="btn danger" data-save type="button">رد فیش</button>',
     onInit(root, close) {
-      root.querySelector('[data-save]').addEventListener('click', () => {
+      root.querySelector('[data-save]').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
         try {
-          rejectReceipt(id, root.querySelector('#rejectReason').value);
+          await rejectReceipt(id, root.querySelector('#rejectReason').value);
           close();
           toast('فیش رد شد');
           emit();
-        } catch (error) { toast(error.message, 'error', 5000); }
+        } catch (error) {
+          toast(error.message, 'error', 5000);
+          button.disabled = false;
+        }
       });
     },
   });
@@ -180,20 +190,26 @@ function openGrantModal(accountId) {
       <p class="small muted">مدت پلن به اشتراک فعلی کاربر اضافه می‌شود؛ اگر اشتراکی ندارد، از همین حالا شروع می‌شود.</p>`,
     footer: '<span class="grow"></span><button class="btn ghost" data-close type="button">انصراف</button><button class="btn primary" data-save type="button">اعطا کن</button>',
     onInit(root, close) {
-      root.querySelector('[data-save]').addEventListener('click', () => {
+      root.querySelector('[data-save]').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
         try {
-          grantPlanManually(accountId, root.querySelector('#grantPlan').value);
+          await grantPlanManually(accountId, root.querySelector('#grantPlan').value);
+          await refreshAccounts();
           close();
           toast('اشتراک اعطا شد');
           emit();
-        } catch (error) { toast(error.message, 'error', 5000); }
+        } catch (error) {
+          toast(error.message, 'error', 5000);
+          button.disabled = false;
+        }
       });
     },
   });
 }
 
 export const subscriptionAdminActions = {
-  'subs:savePayment': () => {
+  'subs:savePayment': async () => {
     const digits = latinDigits(fieldValue('subsCardNumber')).replace(/\D/g, '');
     if (digits && digits.length !== 16) {
       toast('شماره کارت باید ۱۶ رقم باشد.', 'error', 5000);
@@ -205,7 +221,7 @@ export const subscriptionAdminActions = {
       return;
     }
     try {
-      saveAppSettings({
+      const config = await saveAppSettings({
         paymentBankName: fieldValue('subsBankName'),
         paymentCardHolder: fieldValue('subsCardHolder'),
         paymentCardNumber: digits,
@@ -214,7 +230,7 @@ export const subscriptionAdminActions = {
         subscriptionRequired: fieldChecked('subsRequired'),
         trialDays: trialDays === '' ? 0 : Number(trialDays),
       });
-      broadcastConfig();
+      broadcastConfig(config);
       toast('اطلاعات پرداخت ذخیره شد');
       emit();
     } catch (error) { toast(error.message, 'error', 5000); }
@@ -224,11 +240,11 @@ export const subscriptionAdminActions = {
     const plan = listPlans().find((item) => item.id === id);
     if (plan) openPlanModal(plan);
   },
-  'subs:togglePlan': ({ id, active }) => {
+  'subs:togglePlan': async ({ id, active }) => {
     const plan = listPlans().find((item) => item.id === id);
     if (!plan) return;
     try {
-      savePlan({ ...plan, active: active === 'true' });
+      await savePlan({ ...plan, active: active === 'true' });
       toast(active === 'true' ? 'پلن برای خرید فعال شد' : 'پلن غیرفعال شد');
       emit();
     } catch (error) { toast(error.message, 'error', 5000); }
@@ -238,7 +254,7 @@ export const subscriptionAdminActions = {
     const label = plan ? plan.name : 'این پلن';
     if (!await confirmDialog(`پلن ${label} حذف شود؟ اشتراک‌های فعالِ کاربران تغییر نمی‌کند.`, { title: 'حذف پلن', okLabel: 'حذف' })) return;
     try {
-      deletePlan(id);
+      await deletePlan(id);
       toast('پلن حذف شد');
       emit();
     } catch (error) { toast(error.message, 'error', 5000); }
@@ -248,9 +264,10 @@ export const subscriptionAdminActions = {
     if (!receipt) return;
     openReceiptModal(receipt, listAccounts().find((user) => user.id === receipt.accountId));
   },
-  'subs:approve': ({ id }) => {
+  'subs:approve': async ({ id }) => {
     try {
-      approveReceipt(id);
+      await approveReceipt(id);
+      await refreshAccounts();
       toast('فیش تأیید شد و اشتراک کاربر فعال شد');
       emit();
     } catch (error) { toast(error.message, 'error', 5000); }
@@ -259,7 +276,7 @@ export const subscriptionAdminActions = {
   'subs:deleteReceipt': async ({ id }) => {
     if (!await confirmDialog('این فیش حذف شود؟', { title: 'حذف فیش', okLabel: 'حذف' })) return;
     try {
-      deleteReceipt(id);
+      await deleteReceipt(id);
       toast('فیش حذف شد');
       emit();
     } catch (error) { toast(error.message, 'error', 5000); }
@@ -269,7 +286,8 @@ export const subscriptionAdminActions = {
     const user = listAccounts().find((item) => item.id === id);
     if (!await confirmDialog(`اشتراک ${userLabel(user)} لغو شود؟`, { title: 'لغو اشتراک', okLabel: 'لغو' })) return;
     try {
-      revokeSubscription(id);
+      await revokeSubscription(id);
+      await refreshAccounts();
       toast('اشتراک لغو شد');
       emit();
     } catch (error) { toast(error.message, 'error', 5000); }

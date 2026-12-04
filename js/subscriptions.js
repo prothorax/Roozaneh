@@ -1,50 +1,21 @@
-/* اشتراک‌ها: پلن‌ها، فیش‌های کارت به کارت و فعال‌سازی حساب پس از تأیید مدیر */
+/* اشتراک‌ها: پلن‌ها، فیش‌های کارت به کارت و فعال‌سازی روی سرور */
 import { toFa } from './util.js';
 import { faDate, isoOf } from './jalali.js';
+import { api } from './api.js';
 import {
-  assertAdmin, currentAccountRecord, getAccountRecord, patchAccountRecord, getAppSettings,
+  assertAdmin, currentAccountRecord, getAppSettings, setSessionUser,
 } from './auth.js';
 
-const PLANS_KEY = 'roozaneh.plans.v1';
-const RECEIPTS_KEY = 'roozaneh.receipts.v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_INPUT_BYTES = 15 * 1024 * 1024;
 const MAX_RECEIPT_CHARS = 420 * 1024;
 
+let plans = [];
+let ownReceipts = [];
+let everyReceipt = [];
+
 export const RECEIPT_LABELS = { pending: 'در انتظار بررسی', approved: 'تأیید شد', rejected: 'رد شد' };
 export const RECEIPT_TONES = { pending: 'warn', approved: 'good', rejected: 'danger' };
-
-/* ---------------- ابزارهای کمکی ---------------- */
-
-function readList(key) {
-  try {
-    const list = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(list) ? list.filter((item) => item && typeof item === 'object' && typeof item.id === 'string') : [];
-  } catch { return []; }
-}
-
-function writeList(key, list, label) {
-  try {
-    localStorage.setItem(key, JSON.stringify(list));
-  } catch (error) {
-    console.warn(`ذخیرهٔ ${label} ناموفق بود`, error);
-    throw new Error(`ذخیرهٔ ${label} در این مرورگر ممکن نشد؛ فضای ذخیره‌سازی پر است. فیش‌های بررسی‌شدهٔ قدیمی را حذف کنید.`);
-  }
-}
-
-const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
-const latinDigits = (text) => String(text ?? '')
-  .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-  .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
-
-function wholeNumber(value, min, max, label) {
-  const text = latinDigits(value).replace(/[\s,٬]/g, '').trim();
-  if (!/^\d+$/.test(text)) throw new Error(`${label} باید عدد صحیح باشد.`);
-  const number = Number(text);
-  if (number < min || number > max) throw new Error(`${label} باید بین ${toFa(min)} و ${toFa(max)} باشد.`);
-  return number;
-}
 
 export function formatToman(amount) {
   const grouped = String(Math.round(Number(amount) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
@@ -52,6 +23,7 @@ export function formatToman(amount) {
 }
 
 export function formatDay(timestamp) {
+  if (!timestamp) return '';
   return faDate(isoOf(new Date(Number(timestamp) || Date.now())));
 }
 
@@ -65,199 +37,112 @@ export function activeSubscriptionOf(account) {
 
 /* ---------------- پلن‌ها ---------------- */
 
-function normalizePlan(item) {
-  return {
-    id: item.id,
-    name: cleanText(item.name, 60) || 'پلن',
-    price: Math.max(0, Math.round(Number(item.price) || 0)),
-    durationDays: Math.max(1, Math.round(Number(item.durationDays) || 30)),
-    description: cleanText(item.description, 200),
-    active: item.active !== false,
-    createdAt: Number(item.createdAt) || Date.now(),
-  };
-}
-
 export function listPlans({ activeOnly = false } = {}) {
-  return readList(PLANS_KEY).map(normalizePlan)
+  return [...plans]
     .filter((plan) => !activeOnly || plan.active)
     .sort((a, b) => a.price - b.price || a.createdAt - b.createdAt);
 }
 
-export function savePlan(input = {}) {
-  assertAdmin();
-  const name = cleanText(input.name, 60);
-  if (!name) throw new Error('نام پلن را وارد کنید.');
-  const price = wholeNumber(input.price, 0, 1000000000, 'قیمت');
-  const durationDays = wholeNumber(input.durationDays, 1, 3650, 'مدت اشتراک (روز)');
-  const plans = readList(PLANS_KEY);
-  const existing = input.id ? plans.find((item) => item.id === input.id) : null;
-  if (input.id && !existing) throw new Error('پلن پیدا نشد.');
-  const record = {
-    id: existing ? existing.id : newId('pln'),
-    name,
-    price,
-    durationDays,
-    description: cleanText(input.description, 200),
-    active: input.active !== false,
-    createdAt: existing ? existing.createdAt : Date.now(),
-  };
-  const next = existing
-    ? plans.map((item) => (item.id === existing.id ? record : item))
-    : [...plans, record];
-  writeList(PLANS_KEY, next, 'پلن‌ها');
-  return normalizePlan(record);
+export async function refreshPlans() {
+  const res = await api('/billing/plans');
+  plans = Array.isArray(res.plans) ? res.plans : [];
+  return plans;
 }
 
-export function deletePlan(id) {
+export async function savePlan(input = {}) {
   assertAdmin();
-  writeList(PLANS_KEY, readList(PLANS_KEY).filter((item) => item.id !== id), 'پلن‌ها');
+  const body = {
+    name: String(input.name || '').trim(),
+    price: Number(String(input.price || 0).replace(/[^\d]/g, '')) || 0,
+    durationDays: Math.max(1, Math.round(Number(input.durationDays) || 30)),
+    description: String(input.description || ''),
+    active: input.active !== false,
+  };
+  if (!body.name) throw new Error('نام پلن را وارد کنید.');
+  if (input.id) {
+    const res = await api(`/billing/plans/${encodeURIComponent(input.id)}`, { method: 'PATCH', body });
+    const index = plans.findIndex((plan) => plan.id === input.id);
+    if (index >= 0) plans[index] = res.plan;
+    return res.plan;
+  }
+  const res = await api('/billing/plans', { method: 'POST', body });
+  plans = [...plans, res.plan];
+  return res.plan;
+}
+
+export async function deletePlan(id) {
+  assertAdmin();
+  await api(`/billing/plans/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  plans = plans.filter((plan) => plan.id !== id);
 }
 
 /* ---------------- فیش‌ها ---------------- */
 
-function normalizeReceipt(item) {
-  return {
-    id: item.id,
-    accountId: String(item.accountId || ''),
-    planId: String(item.planId || ''),
-    planName: cleanText(item.planName, 60) || 'پلن',
-    price: Math.max(0, Math.round(Number(item.price) || 0)),
-    durationDays: Math.max(1, Math.round(Number(item.durationDays) || 30)),
-    image: typeof item.image === 'string' ? item.image : '',
-    trackingCode: cleanText(item.trackingCode, 40),
-    status: ['pending', 'approved', 'rejected'].includes(item.status) ? item.status : 'pending',
-    createdAt: Number(item.createdAt) || Date.now(),
-    reviewedAt: Number(item.reviewedAt) || 0,
-    rejectReason: cleanText(item.rejectReason, 200),
-  };
-}
-
-function receiptsRaw() {
-  return readList(RECEIPTS_KEY).map(normalizeReceipt);
+export function myReceipts() {
+  return [...ownReceipts].sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export function listReceipts() {
-  assertAdmin();
-  return receiptsRaw().sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.createdAt - a.createdAt);
+  return [...everyReceipt].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.createdAt - a.createdAt);
 }
 
-export function myReceipts() {
-  const account = currentAccountRecord();
-  if (!account) return [];
-  return receiptsRaw()
-    .filter((item) => item.accountId === account.id)
-    .sort((a, b) => b.createdAt - a.createdAt);
+export async function refreshReceipts({ all = false } = {}) {
+  const res = await api(`/billing/receipts${all ? '?all=1' : ''}`);
+  const list = Array.isArray(res.receipts) ? res.receipts : [];
+  if (all) everyReceipt = list;
+  else ownReceipts = list;
+  return list;
 }
 
-export function submitReceipt({ planId, image, trackingCode }) {
-  const account = currentAccountRecord();
-  if (!account) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
-  const plan = listPlans({ activeOnly: true }).find((item) => item.id === planId);
-  if (!plan) throw new Error('این پلن دیگر در دسترس نیست.');
+export async function submitReceipt({ planId, image, trackingCode }) {
   if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new Error('تصویر فیش معتبر نیست.');
-  const receipts = receiptsRaw();
-  if (receipts.some((item) => item.accountId === account.id && item.planId === plan.id && item.status === 'pending')) {
-    throw new Error('برای این پلن یک فیش در انتظار بررسی دارید؛ منتظر نتیجهٔ مدیر بمانید.');
-  }
-  const receipt = {
-    id: newId('rcp'),
-    accountId: account.id,
-    planId: plan.id,
-    planName: plan.name,
-    price: plan.price,
-    durationDays: plan.durationDays,
-    image,
-    trackingCode: cleanText(trackingCode, 40),
-    status: 'pending',
-    createdAt: Date.now(),
-    reviewedAt: 0,
-    rejectReason: '',
-  };
-  writeList(RECEIPTS_KEY, [...receipts, receipt], 'فیش‌ها');
-  return receipt;
-}
-
-function pendingReceipt(receipts, id) {
-  const receipt = receipts.find((item) => item.id === id);
-  if (!receipt) throw new Error('فیش پیدا نشد.');
-  if (receipt.status !== 'pending') throw new Error('این فیش قبلاً بررسی شده است.');
-  return receipt;
-}
-
-export function approveReceipt(id) {
-  assertAdmin();
-  const receipts = receiptsRaw();
-  const receipt = pendingReceipt(receipts, id);
-  grantSubscription(receipt.accountId, {
-    planId: receipt.planId,
-    planName: receipt.planName,
-    durationDays: receipt.durationDays,
-    source: 'receipt',
+  const res = await api('/billing/receipts', {
+    method: 'POST',
+    body: { planId, image, trackingCode: String(trackingCode || '') },
+    timeout: 60000,
   });
-  receipt.status = 'approved';
-  receipt.reviewedAt = Date.now();
-  writeList(RECEIPTS_KEY, receipts, 'فیش‌ها');
+  ownReceipts = [res.receipt, ...ownReceipts];
+  return res.receipt;
 }
 
-export function rejectReceipt(id, reason = '') {
+export async function approveReceipt(id) {
   assertAdmin();
-  const receipts = receiptsRaw();
-  const receipt = pendingReceipt(receipts, id);
-  receipt.status = 'rejected';
-  receipt.reviewedAt = Date.now();
-  receipt.rejectReason = cleanText(reason, 200);
-  writeList(RECEIPTS_KEY, receipts, 'فیش‌ها');
+  await api(`/billing/receipts/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+  await refreshReceipts({ all: true });
 }
 
-export function deleteReceipt(id) {
+export async function rejectReceipt(id, reason = '') {
   assertAdmin();
-  writeList(RECEIPTS_KEY, receiptsRaw().filter((item) => item.id !== id), 'فیش‌ها');
+  await api(`/billing/receipts/${encodeURIComponent(id)}/reject`, { method: 'POST', body: { reason } });
+  await refreshReceipts({ all: true });
 }
 
-export function deleteReceiptsForAccount(accountId) {
-  writeList(RECEIPTS_KEY, receiptsRaw().filter((item) => item.accountId !== accountId), 'فیش‌ها');
+export async function deleteReceipt(id) {
+  assertAdmin();
+  await api(`/billing/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  everyReceipt = everyReceipt.filter((item) => item.id !== id);
 }
 
 /* ---------------- اشتراک حساب‌ها ---------------- */
 
-export function grantSubscription(accountId, { planId, planName, durationDays, source }) {
-  const account = getAccountRecord(accountId);
-  if (!account) throw new Error('حساب کاربر پیدا نشد.');
-  const now = Date.now();
-  const current = activeSubscriptionOf(account);
-  const subscription = {
-    planId,
-    planName,
-    source,
-    startedAt: current ? current.startedAt : now,
-    expiresAt: (current ? current.expiresAt : now) + durationDays * DAY_MS,
-    grantedAt: now,
-  };
-  patchAccountRecord(accountId, { subscription });
-  return subscription;
+export async function grantPlanManually(accountId, planId) {
+  assertAdmin();
+  const res = await api('/billing/grant', { method: 'POST', body: { userId: accountId, planId } });
+  return res.user;
 }
 
-export function grantPlanManually(accountId, planId) {
+export async function revokeSubscription(accountId) {
   assertAdmin();
-  const plan = listPlans().find((item) => item.id === planId);
-  if (!plan) throw new Error('پلن پیدا نشد.');
-  return grantSubscription(accountId, {
-    planId: plan.id,
-    planName: plan.name,
-    durationDays: plan.durationDays,
-    source: 'manual',
-  });
-}
-
-export function revokeSubscription(accountId) {
-  assertAdmin();
-  patchAccountRecord(accountId, { subscription: null });
+  const res = await api('/billing/revoke', { method: 'POST', body: { userId: accountId } });
+  if (res.user && currentAccountRecord() && currentAccountRecord().id === res.user.id) setSessionUser(res.user);
+  return res.user;
 }
 
 /* وضعیت دسترسی حساب جاری: کاربر عادی بدون اشتراک فعال فقط بخش اشتراک و تنظیمات را می‌بیند. */
 export function currentAccess() {
   const account = currentAccountRecord();
-  const required = getAppSettings().subscriptionRequired !== false;
+  const settings = getAppSettings();
+  const required = settings.subscriptionRequired !== false;
   const subscription = account ? activeSubscriptionOf(account) : null;
   const allowed = Boolean(account) && (account.role === 'admin' || !required || Boolean(subscription));
   return { account, required, subscription, allowed };
@@ -268,7 +153,10 @@ export function subscriptionSummary() {
   if (!account) return '';
   if (account.role === 'admin') return 'مدیر برنامه؛ به اشتراک نیاز ندارد';
   if (!subscription) {
-    return required ? 'بدون اشتراک فعال؛ برای استفاده پلن بخرید' : 'بدون اشتراک فعال (اشتراک الزامی نیست)';
+    if (!required) return 'بدون اشتراک فعال (اشتراک الزامی نیست)';
+    return getAppSettings().trialDays > 0
+      ? 'بدون اشتراک فعال؛ برای ادامه یک پلن بخرید'
+      : 'بدون اشتراک فعال؛ برای استفاده پلن بخرید';
   }
   const days = Math.max(0, Math.ceil((subscription.expiresAt - Date.now()) / DAY_MS));
   return `${subscription.planName} تا ${formatDay(subscription.expiresAt)} (${toFa(days)} روز مانده)`;
@@ -296,7 +184,7 @@ function readAsDataURL(file) {
   });
 }
 
-/* تصویر را کوچک و JPEG می‌کند تا در فضای ذخیرهٔ مرورگر جا شود. */
+/* تصویر را کوچک و JPEG می‌کند تا ارسال و نگه‌داری آن سبک باشد. */
 export async function compressReceipt(file) {
   if (!file) throw new Error('فایلی انتخاب نشده است.');
   if (!RECEIPT_IMAGE_TYPES.includes(file.type)) {
@@ -307,22 +195,18 @@ export async function compressReceipt(file) {
   }
   if (file.size > MAX_INPUT_BYTES) throw new Error('حجم تصویر بیش از ۱۵ مگابایت است.');
   const dataUrl = await readAsDataURL(file);
-  try {
-    const img = await loadImage(dataUrl);
-    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(img, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.82, 0.66, 0.5]) {
-      const data = canvas.toDataURL('image/jpeg', quality);
-      if (data.length <= MAX_RECEIPT_CHARS) return data;
-    }
-    throw new Error('تصویر پس از فشرده‌سازی هنوز بزرگ است؛ تصویر واضح‌تر ولی کم‌جزئیات‌تری بفرستید.');
-  } catch (error) {
-    throw new Error('تصویر فیش خوانده نشد؛ فایل دیگری انتخاب کنید.');
+  const img = await loadImage(dataUrl);
+  const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(img, 0, 0, canvas.width, canvas.height);
+  for (const quality of [0.82, 0.66, 0.5]) {
+    const data = canvas.toDataURL('image/jpeg', quality);
+    if (data.length <= MAX_RECEIPT_CHARS) return data;
   }
+  throw new Error('تصویر پس از فشرده‌سازی هنوز بزرگ است؛ تصویر واضح‌تر ولی کم‌جزئیات‌تری بفرستید.');
 }

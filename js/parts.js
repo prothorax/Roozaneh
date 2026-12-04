@@ -2,7 +2,13 @@
 import { esc, toFa, pct } from './util.js';
 import { icon, progress } from './ui.js';
 import { relLabel, todayIso } from './jalali.js';
-import { PRIORITIES, priorityOf, repeatOf, projectOf } from './store.js';
+import { PRIORITIES, priorityOf, repeatOf, projectOf, isBlocked, projectStatusOf } from './store.js';
+
+function faTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return toFa(`${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`);
+}
 
 export function taskRow(t) {
   const prj = projectOf(t.projectId);
@@ -11,8 +17,9 @@ export function taskRow(t) {
   const subsDone = subs.filter((x) => x.done).length;
   const late = !done && t.due && t.due < todayIso();
   const pr = priorityOf(t.priority);
+  const blocked = !done && isBlocked(t);
 
-  return `<div class="task prio-${esc(t.priority)} ${done ? 'done' : ''}" data-act="task:open" data-id="${esc(t.id)}">
+  return `<div class="task prio-${esc(t.priority)} ${done ? 'done' : ''} ${blocked ? 'blocked' : ''}" data-act="task:open" data-id="${esc(t.id)}">
     <button class="tcheck" data-act="task:toggle" data-id="${esc(t.id)}" aria-label="${done ? 'برگرداندن' : 'انجام شد'}">
       ${done ? icon('check', 13) : ''}
     </button>
@@ -21,8 +28,10 @@ export function taskRow(t) {
       <div class="tmeta">
         <span class="chip" style="color:${esc(pr.color)}">${icon('flag', 11)}${esc(pr.label)}</span>
         ${t.status === 'doing' ? '<span class="chip warn">در حال انجام</span>' : ''}
+        ${blocked ? `<span class="chip danger">${icon('layers', 11)}مسدود</span>` : ''}
         ${prj ? `<span class="chip"><i style="background:${esc(prj.color)}"></i>${esc(prj.name)}</span>` : ''}
-        ${t.due ? `<span class="chip ${late ? 'danger' : ''}">${icon('calendar', 11)}${esc(relLabel(t.due))}</span>` : ''}
+        ${t.due ? `<span class="chip ${late ? 'danger' : ''}">${icon('calendar', 11)}${esc(relLabel(t.due))}${t.time ? ` · ${esc(faTime(`2000-01-01T${t.time}:00`))}` : ''}</span>` : ''}
+        ${t.remindAt ? `<span class="chip">${icon('clock', 11)}${esc(faTime(t.remindAt))}</span>` : ''}
         ${subs.length ? `<span class="chip ${subsDone === subs.length ? 'good' : ''}">${toFa(subsDone)}/${toFa(subs.length)} زیرکار</span>` : ''}
         ${t.repeat !== 'none' ? `<span class="chip">${icon('repeat', 11)}${esc(repeatOf(t.repeat).label)}</span>` : ''}
         ${(t.tags || []).map((tag) => `<span class="chip tag">#${esc(tag)}</span>`).join('')}
@@ -51,6 +60,24 @@ export function projectRow(prj, tasks) {
     <span class="tiny muted">${toFa(done)}/${toFa(total)}</span>
     <div style="width:84px">${progress(done, total || 1)}</div>
   </div>`;
+}
+
+export function projectCard(prj, stats) {
+  const status = projectStatusOf(prj.status);
+  return `<article class="project-card" data-act="project:open" data-id="${esc(prj.id)}" style="--project-color:${esc(prj.color)}">
+    <div class="project-card-head">
+      <span class="legend-dot" style="background:${esc(prj.color)}"></span>
+      <strong class="grow">${esc(prj.name)}</strong>
+      <span class="chip ${prj.status === 'done' ? 'good' : prj.status === 'paused' ? 'warn' : ''}">${esc(status.label)}</span>
+    </div>
+    ${prj.description ? `<p class="small muted project-desc">${esc(prj.description)}</p>` : ''}
+    <div class="project-meta">
+      <span class="tiny muted">${toFa(stats.done)} از ${toFa(stats.total)} کار</span>
+      ${stats.overdue ? `<span class="chip danger tiny">${toFa(stats.overdue)} عقب‌افتاده</span>` : ''}
+      ${prj.deadline ? `<span class="chip tiny">${icon('calendar', 11)}${esc(relLabel(prj.deadline))}</span>` : ''}
+    </div>
+    ${progress(stats.done, stats.total || 1)}
+  </article>`;
 }
 
 export function priorityDot(key) {

@@ -1,23 +1,8 @@
-/* حساب‌های کاربری داخل خود برنامه: ثبت‌نام، ورود، نشست و مدیریت حساب‌ها */
+/* حساب‌ها روی سرور: ورود، ثبت‌نام، پروفایل و تنظیمات عمومی برنامه */
 import { esc } from './util.js';
-import { assertStrongPassword, PASSWORD_HINT } from './password.js';
-import { grantSubscription } from './subscriptions.js';
+import { api } from './api.js';
+import { PASSWORD_HINT } from './password.js';
 
-const ACCOUNTS_KEY = 'roozaneh.accounts.v1';
-const SESSION_KEY = 'roozaneh.auth.session.v2';
-const SETTINGS_KEY = 'roozaneh.app.settings.v1';
-const INITIAL_ADMIN_IDENTIFIER = 'mbahadorfar@gmail.com';
-const PASSWORD_ITERATIONS = 150000;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-const IMAGE_PATTERN = /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
-const MAX_IMAGE_CHARS = 700 * 1024;
-const THEME_KEYS = ['dark', 'light', 'system'];
-const ACCENT_KEYS = ['mint', 'iris', 'amber', 'rose', 'sky'];
-const FONT_FAMILY_KEYS = ['vazirmatn', 'system'];
-const FONT_SCALE_VALUES = [0.9, 1, 1.1, 1.2];
-const LINE_SPACING_KEYS = ['compact', 'normal', 'relaxed'];
-const WEEK_START_KEYS = ['sat', 'sun'];
 const DEFAULT_SETTINGS = {
   appName: 'روزانه',
   tagline: 'برنامه‌ریزی روزمره، کنار دست شما',
@@ -43,250 +28,29 @@ const DEFAULT_SETTINGS = {
   paymentIban: '',
   paymentNote: '',
 };
-const encoder = new TextEncoder();
 
-function readSession() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-    return saved && typeof saved.userId === 'string' ? { userId: saved.userId } : null;
-  } catch { return null; }
-}
+const THEME_KEYS = ['dark', 'light', 'system'];
+const ACCENT_KEYS = ['mint', 'iris', 'amber', 'rose', 'sky'];
+const FONT_FAMILY_KEYS = ['vazirmatn', 'system'];
+const FONT_SCALE_VALUES = [0.9, 1, 1.1, 1.2];
+const LINE_SPACING_KEYS = ['compact', 'normal', 'relaxed'];
+const WEEK_START_KEYS = ['sat', 'sun'];
+const IMAGE_PATTERN = /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
+const MAX_IMAGE_CHARS = 700 * 1024;
 
-let session = readSession();
-let settings = readSettings();
+let config = { ...DEFAULT_SETTINGS };
+let session = null;
+let accounts = [];
 
-/* ---------------- رمزنگاری رمز عبور ---------------- */
-
-function bytesToBase64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-function base64ToBytes(text) {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function randomSalt() {
-  return bytesToBase64(window.crypto.getRandomValues(new Uint8Array(16)));
-}
-
-async function hashPassword(password, salt, iterations) {
-  const subtle = window.crypto && window.crypto.subtle;
-  if (!subtle) throw new Error('این مرورگر رمزنگاری لازم برای حساب کاربری را ندارد؛ برنامه را روی نشانی امن (https) باز کنید.');
-  const key = await subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await subtle.deriveBits({ name: 'PBKDF2', salt: base64ToBytes(salt), iterations, hash: 'SHA-256' }, key, 256);
-  return bytesToBase64(new Uint8Array(bits));
-}
-
-function equalHash(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/* ---------------- شناسهٔ ورود ---------------- */
-
-function latinDigits(text) {
-  return String(text)
-    .replace(/[۰-۹]/g, (digit) => String(FA_DIGITS.indexOf(digit)))
-    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
-}
-
-function parseIdentifier(raw) {
-  const value = String(raw || '').trim();
-  if (!value) throw new Error('ایمیل یا شمارهٔ همراه را وارد کنید.');
-  if (value.includes('@')) {
-    const email = value.toLowerCase();
-    if (!EMAIL_PATTERN.test(email) || email.length > 254) throw new Error('ایمیل معتبر نیست.');
-    return { kind: 'email', value: email };
-  }
-  let phone = latinDigits(value).replace(/[\s()-]/g, '');
-  if (phone.startsWith('+98')) phone = `0${phone.slice(3)}`;
-  else if (phone.startsWith('0098')) phone = `0${phone.slice(4)}`;
-  else if (/^98\d{10}$/.test(phone)) phone = `0${phone.slice(2)}`;
-  else if (/^9\d{9}$/.test(phone)) phone = `0${phone}`;
-  if (!/^09\d{9}$/.test(phone)) throw new Error('شمارهٔ همراه معتبر نیست؛ قالب 09xxxxxxxxx را وارد کنید.');
-  return { kind: 'phone', value: phone };
-}
-
-/* ---------------- حساب‌ها ---------------- */
-
-function readAccounts() {
-  try {
-    const list = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
-    return Array.isArray(list) ? list.filter((item) => item && typeof item === 'object' && typeof item.id === 'string') : [];
-  } catch { return []; }
-}
-
-function writeAccounts(list) {
-  try {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
-  } catch (error) {
-    console.warn('ذخیرهٔ حساب ناموفق بود', error);
-    throw new Error('ذخیرهٔ حساب در این مرورگر ممکن نشد؛ فضای ذخیره‌سازی را بررسی کنید.');
-  }
-}
-
-function profileOf(account) {
-  return {
-    id: account.id,
-    full_name: account.fullName || '',
-    role: account.role === 'admin' ? 'admin' : 'user',
-    email: account.kind === 'email' ? account.identifier : '',
-    phone: account.kind === 'phone' ? account.identifier : '',
-    identifier: account.identifier || '',
-    kind: account.kind || 'email',
-    localAccount: true,
-  };
-}
-
-function currentAccount() {
-  if (!session) return null;
-  const account = readAccounts().find((item) => item.id === session.userId);
-  if (!account || account.active === false) { clearSession(); return null; }
-  return account;
-}
-
-export function getSession() {
-  const account = currentAccount();
-  return account ? profileOf(account) : null;
-}
-
-export function clearSession() {
-  session = null;
-  try { localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
-}
-
-export async function signOut() { clearSession(); }
-
-/* ---------------- ثبت‌نام و ورود ---------------- */
-
-async function buildAccount({ fullName, identifier, password, role }) {
-  const name = String(fullName || '').trim();
-  if (!name || name.length > 80) throw new Error('نام باید بین ۱ تا ۸۰ نویسه باشد.');
-  const parsed = parseIdentifier(identifier);
-  const pass = String(password || '');
-  assertStrongPassword(pass);
-  if (pass.length > 256) throw new Error('رمز عبور بیش از حد بلند است.');
-
-  const accounts = readAccounts();
-  if (accounts.some((item) => item.identifier === parsed.value)) throw new Error('با این ایمیل یا شماره قبلاً حساب ساخته شده است.');
-
-  const salt = randomSalt();
-  const hash = await hashPassword(pass, salt, PASSWORD_ITERATIONS);
-  const automaticRole = accounts.length === 0 || parsed.value === INITIAL_ADMIN_IDENTIFIER ? 'admin' : 'user';
-  const account = {
-    id: `usr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
-    fullName: name,
-    identifier: parsed.value,
-    kind: parsed.kind,
-    salt,
-    hash,
-    iterations: PASSWORD_ITERATIONS,
-    role: role === 'admin' || role === 'user' ? role : automaticRole,
-    active: true,
-    createdAt: Date.now(),
-  };
-  accounts.push(account);
-  writeAccounts(accounts);
-  return account;
-}
-
-async function createAccount({ fullName, identifier, password }) {
-  if (settings.registrationEnabled === false) throw new Error('ثبت‌نام کاربران جدید در تنظیمات بسته شده است.');
-  const account = await buildAccount({ fullName, identifier, password, role: 'auto' });
-  if (settings.trialDays > 0) {
-    grantSubscription(account.id, {
-      planId: 'trial',
-      planName: 'اشتراک آزمایشی',
-      durationDays: settings.trialDays,
-      source: 'trial',
-    });
-  }
-  startSession(account.id);
-  return profileOf(account);
-}
-
-export async function addAccount({ fullName, identifier, password, role }) {
-  requireAdmin();
-  const account = await buildAccount({ fullName, identifier, password, role });
-  return profileOf(account);
-}
-
-export async function setAccountPassword(id, password) {
-  requireAdmin();
-  const pass = String(password || '');
-  assertStrongPassword(pass);
-  if (pass.length > 256) throw new Error('رمز عبور بیش از حد بلند است.');
-  const accounts = readAccounts();
-  const account = accounts.find((item) => item.id === id);
-  if (!account) throw new Error('حساب پیدا نشد.');
-  const salt = randomSalt();
-  account.salt = salt;
-  account.iterations = PASSWORD_ITERATIONS;
-  account.hash = await hashPassword(pass, salt, PASSWORD_ITERATIONS);
-  writeAccounts(accounts);
-  return true;
-}
-
-async function signIn({ identifier, password }) {
-  const parsed = parseIdentifier(identifier);
-  const account = readAccounts().find((item) => item.identifier === parsed.value);
-  if (!account) throw new Error('حسابی با این ایمیل یا شماره پیدا نشد.');
-  if (account.active === false) throw new Error('این حساب غیرفعال شده است.');
-  if (!password) throw new Error('رمز عبور را وارد کنید.');
-  const hash = await hashPassword(String(password), account.salt, account.iterations || PASSWORD_ITERATIONS);
-  if (!equalHash(hash, account.hash)) throw new Error('رمز عبور نادرست است.');
-  startSession(account.id);
-  return profileOf(account);
-}
-
-function startSession(userId) {
-  session = { userId };
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId, at: Date.now() })); } catch (error) { console.warn('نشست ورود ذخیره نشد', error); }
-}
-
-export function updateProfileName(fullName) {
-  const name = String(fullName || '').trim();
-  if (!name || name.length > 80) throw new Error('نام باید بین ۱ تا ۸۰ نویسه باشد.');
-  const me = currentAccount();
-  if (!me) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
-  const accounts = readAccounts();
-  const account = accounts.find((item) => item.id === me.id);
-  account.fullName = name;
-  writeAccounts(accounts);
-  return profileOf(account);
-}
-
-/* ---------------- تنظیمات عمومی برنامه ---------------- */
-
-function readSettings() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
-    if (saved && typeof saved === 'object') return normalizeSettings(saved);
-  } catch { /* ignore */ }
-  return { ...DEFAULT_SETTINGS };
-}
-
-function cleanText(value, maxLength, fallback = '') {
-  const text = typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+const cleanText = (value, max, fallback = '') => {
+  const text = typeof value === 'string' ? value.trim().slice(0, max) : '';
   return text || fallback;
-}
-
-function cleanImage(value) {
-  return typeof value === 'string' && value.length <= MAX_IMAGE_CHARS && IMAGE_PATTERN.test(value) ? value : '';
-}
-
-function cleanNumber(value, min, max, fallback) {
+};
+const cleanNumber = (value, min, max, fallback) => {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
   return Math.round(Math.min(max, Math.max(min, number)));
-}
+};
 
 function normalizeSettings(source) {
   const input = source && typeof source === 'object' ? source : {};
@@ -294,8 +58,8 @@ function normalizeSettings(source) {
     appName: cleanText(input.appName, 40, DEFAULT_SETTINGS.appName),
     tagline: cleanText(input.tagline, 80, DEFAULT_SETTINGS.tagline),
     brandText: cleanText(input.brandText, 4, DEFAULT_SETTINGS.brandText),
-    logoImage: cleanImage(input.logoImage),
-    iconImage: cleanImage(input.iconImage),
+    logoImage: typeof input.logoImage === 'string' && input.logoImage.length <= MAX_IMAGE_CHARS && IMAGE_PATTERN.test(input.logoImage) ? input.logoImage : '',
+    iconImage: typeof input.iconImage === 'string' && input.iconImage.length <= MAX_IMAGE_CHARS && IMAGE_PATTERN.test(input.iconImage) ? input.iconImage : '',
     registrationEnabled: input.registrationEnabled !== false,
     announcement: typeof input.announcement === 'string' ? input.announcement.slice(0, 300) : '',
     defaultTheme: THEME_KEYS.includes(input.defaultTheme) ? input.defaultTheme : DEFAULT_SETTINGS.defaultTheme,
@@ -311,98 +75,174 @@ function normalizeSettings(source) {
     trialDays: cleanNumber(input.trialDays, 0, 365, DEFAULT_SETTINGS.trialDays),
     paymentBankName: cleanText(input.paymentBankName, 40),
     paymentCardHolder: cleanText(input.paymentCardHolder, 60),
-    paymentCardNumber: latinDigits(typeof input.paymentCardNumber === 'string' ? input.paymentCardNumber : '').replace(/\D/g, '').slice(0, 19),
+    paymentCardNumber: String(input.paymentCardNumber || '').replace(/\D/g, '').slice(0, 19),
     paymentIban: cleanText(input.paymentIban, 34),
     paymentNote: typeof input.paymentNote === 'string' ? input.paymentNote.trim().slice(0, 300) : '',
   };
 }
 
-export function getAppSettings() { return { ...settings }; }
+/* ---------------- تنظیمات عمومی ---------------- */
 
-export function saveAppSettings(patch = {}) {
-  settings = normalizeSettings({ ...settings, ...patch });
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch (error) {
-    console.warn('ذخیرهٔ تنظیمات ناموفق بود', error);
-    throw new Error('ذخیرهٔ تنظیمات در این مرورگر ممکن نشد؛ فضای ذخیره‌سازی را بررسی کنید.');
-  }
+export function getAppSettings() { return { ...config }; }
+
+export async function loadConfig() {
+  const res = await api('/config');
+  config = normalizeSettings(res.config || {});
   return getAppSettings();
+}
+
+export function setLocalConfig(patch = {}) {
+  config = normalizeSettings({ ...config, ...patch });
+  return getAppSettings();
+}
+
+export async function saveAppSettings(patch = {}) {
+  assertAdmin();
+  const res = await api('/admin/settings', { method: 'PATCH', body: patch });
+  config = normalizeSettings(res.config || {});
+  return getAppSettings();
+}
+
+export async function applyAppearanceToAllAccounts(patch = {}) {
+  assertAdmin();
+  const res = await api('/admin/appearance', { method: 'POST', body: { appearance: patch } });
+  return Number(res.updated) || 0;
+}
+
+/* ---------------- نشست ---------------- */
+
+export function getSession() { return session ? { ...session } : null; }
+
+export function clearSession() { session = null; }
+
+export function setSessionUser(user) {
+  if (!user) return null;
+  session = { ...(session || {}), ...user };
+  return session;
+}
+
+export async function loadSession() {
+  const res = await api('/auth/me');
+  session = res.user || null;
+  if (session) session.allowed = res.billing ? res.billing.allowed : true;
+  return session;
+}
+
+export async function signOut() {
+  try { await api('/auth/logout', { method: 'POST' }); } catch { /* نشست محلی پاک می‌شود */ }
+  session = null;
+  accounts = [];
+}
+
+export async function signIn({ identifier, password }) {
+  const res = await api('/auth/login', { method: 'POST', body: { identifier, password } });
+  session = res.user ? { ...res.user, allowed: res.billing ? res.billing.allowed : true } : null;
+  return session;
+}
+
+export async function signUp({ fullName, identifier, password }) {
+  const res = await api('/auth/register', { method: 'POST', body: { fullName, identifier, password } });
+  session = res.user ? { ...res.user, allowed: res.billing ? res.billing.allowed : true } : null;
+  return session;
+}
+
+export async function updateProfileName(fullName) {
+  const res = await api('/auth/profile', { method: 'PATCH', body: { fullName } });
+  setSessionUser(res.user);
+  const index = accounts.findIndex((item) => item.id === res.user.id);
+  if (index >= 0) accounts[index] = { ...accounts[index], ...res.user };
+  return res.user;
+}
+
+export async function changePassword({ currentPassword, newPassword }) {
+  await api('/auth/password', { method: 'POST', body: { currentPassword, newPassword } });
+  return true;
 }
 
 /* ---------------- مدیریت حساب‌ها ---------------- */
 
+export async function refreshAccounts() {
+  const res = await api('/admin/users');
+  accounts = Array.isArray(res.users) ? res.users : [];
+  return accounts;
+}
+
 export function listAccounts() {
-  const me = currentAccount();
-  return readAccounts().map((account) => ({
-    id: account.id,
-    fullName: account.fullName || '',
-    identifier: account.identifier || '',
-    kind: account.kind || 'email',
-    role: account.role === 'admin' ? 'admin' : 'user',
-    active: account.active !== false,
-    isCurrent: Boolean(me && me.id === account.id),
-    createdAt: account.createdAt || 0,
-    subscription: account.subscription || null,
-  }));
+  const me = session;
+  return accounts.map((account) => ({ ...account, isCurrent: Boolean(me && me.id === account.id) }));
 }
 
-function requireAdmin() {
-  const me = currentAccount();
-  if (!me) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
-  if (me.role !== 'admin') throw new Error('این بخش فقط برای مدیر برنامه است.');
-  return me;
+function replaceAccount(user) {
+  if (!user) return;
+  const index = accounts.findIndex((item) => item.id === user.id);
+  if (index >= 0) accounts[index] = user;
+  if (session && session.id === user.id) setSessionUser(user);
 }
 
-export function setAccountRole(id, role) {
-  const me = requireAdmin();
-  if (id === me.id) throw new Error('نقش حساب خودتان را نمی‌توانید تغییر دهید.');
-  const accounts = readAccounts();
-  const account = accounts.find((item) => item.id === id);
-  if (!account) throw new Error('حساب پیدا نشد.');
-  account.role = role === 'admin' ? 'admin' : 'user';
-  writeAccounts(accounts);
+export async function addAccount({ fullName, identifier, password, role }) {
+  const res = await api('/admin/users', { method: 'POST', body: { fullName, identifier, password, role } });
+  accounts = [...accounts, res.user];
+  return res.user;
+}
+
+export async function setAccountPassword(id, password) {
+  const res = await api(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: { password } });
+  replaceAccount(res.user);
+  return true;
+}
+
+export async function setAccountRole(id, role) {
+  const res = await api(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: { role } });
+  replaceAccount(res.user);
   return listAccounts();
 }
 
-export function setAccountActive(id, active) {
-  const me = requireAdmin();
-  if (id === me.id) throw new Error('حساب خودتان را نمی‌توانید غیرفعال کنید.');
-  const accounts = readAccounts();
-  const account = accounts.find((item) => item.id === id);
-  if (!account) throw new Error('حساب پیدا نشد.');
-  account.active = Boolean(active);
-  writeAccounts(accounts);
+export async function setAccountActive(id, active) {
+  const res = await api(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: { active: Boolean(active) } });
+  replaceAccount(res.user);
   return listAccounts();
 }
 
-export function removeAccount(id) {
-  const me = requireAdmin();
-  if (id === me.id) throw new Error('حساب خودتان را نمی‌توانید حذف کنید.');
-  const accounts = readAccounts();
-  if (!accounts.some((item) => item.id === id)) throw new Error('حساب پیدا نشد.');
-  writeAccounts(accounts.filter((item) => item.id !== id));
+export async function removeAccount(id) {
+  await api(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  accounts = accounts.filter((item) => item.id !== id);
   return listAccounts();
+}
+
+export function currentAccountRecord() { return session; }
+
+export function getAccountRecord(id) {
+  return accounts.find((item) => item.id === id) || (session && session.id === id ? session : null);
+}
+
+export function patchAccountRecord(id, patch) {
+  const index = accounts.findIndex((item) => item.id === id);
+  if (index >= 0) accounts[index] = { ...accounts[index], ...patch };
+  if (session && session.id === id) setSessionUser(patch);
+  return getAccountRecord(id);
+}
+
+export function assertAdmin() {
+  if (!session) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
+  if (session.role !== 'admin') throw new Error('این بخش فقط برای مدیر برنامه است.');
+  return session;
 }
 
 /* ---------------- صفحهٔ ورود و ثبت‌نام ---------------- */
 
-function authShell(message = '') {
-  const mark = settings.logoImage
-    ? `<img class="brand-image" src="${esc(settings.logoImage)}" alt="">`
-    : esc(settings.brandText);
+function authShell(message = '', tone = 'info') {
+  const mark = config.logoImage
+    ? `<img class="brand-image" src="${esc(config.logoImage)}" alt="">`
+    : esc(config.brandText);
   return `<main class="auth-shell"><section class="auth-card" aria-labelledby="authTitle">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">${mark}</span><div><h1 id="authTitle">${esc(settings.appName)}</h1><p>${esc(settings.tagline)}</p></div></div>
-    <div class="auth-message" data-auth-message role="status" aria-live="polite">${message ? esc(message) : ''}</div>
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">${mark}</span><div><h1 id="authTitle">${esc(config.appName)}</h1><p>${esc(config.tagline)}</p></div></div>
+    <div class="auth-message ${tone}" data-auth-message role="status" aria-live="polite">${message ? esc(message) : ''}</div>
     <div data-auth-form></div>
-    <section class="auth-demo" aria-label="ورود آزمایشی">
-      <button class="btn ghost block" type="button" data-demo-entry>ورود آزمایشی</button>
-      <p>بدون ساخت حساب؛ داده‌ها فقط در همین مرورگر و جدا از حساب‌ها می‌مانند.</p>
-    </section>
-  </section><p class="auth-footnote">حساب‌ها روی همین دستگاه ساخته می‌شوند و به هیچ سرویس بیرونی وصل نیستند.</p></main>`;
+  </section>
+  <p class="auth-footnote">حساب شما روی سرور ذخیره می‌شود و از هر دستگاهی در دسترس است.</p></main>`;
 }
 
-export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
+export function mountAuthScreen(root, { onAuthenticated, onSignedOut } = {}) {
   root.innerHTML = authShell();
   root.hidden = false;
   const formRoot = root.querySelector('[data-auth-form]');
@@ -415,17 +255,6 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
     messageEl.className = `auth-message ${type}`;
     messageEl.setAttribute('role', type === 'error' ? 'alert' : 'status');
     messageEl.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
-  };
-
-  root.onclick = (event) => {
-    const button = event.target.closest('[data-demo-entry]');
-    if (!button || typeof onDemo !== 'function' || button.disabled) return;
-    event.preventDefault();
-    button.disabled = true;
-    Promise.resolve().then(() => onDemo()).catch((error) => {
-      button.disabled = false;
-      showMessage(error.message || 'ورود آزمایشی ممکن نشد.', 'error');
-    });
   };
 
   const setBusy = (button, value) => {
@@ -452,6 +281,7 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
     <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
     <button class="btn primary block" type="submit">ورود</button>
     <div class="auth-links"><button class="link-btn" type="button" data-mode="signup">ساخت حساب تازه</button></div>
+    <p class="form-hint">رمز عبور را فراموش کرده‌اید؟ از مدیر برنامه بخواهید رمز تازه برای حساب شما بگذارد.</p>
   </form>`;
 
   const signupForm = () => `<form class="auth-form" data-form="signup">
@@ -460,14 +290,14 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
     ${identifierField()}
     <label class="field"><span class="field-label">رمز عبور</span><input type="password" name="password" autocomplete="new-password" required maxlength="256" data-pw-check aria-describedby="authPasswordHint"><span class="form-hint" id="authPasswordHint">${PASSWORD_HINT}</span></label>
     <label class="field"><span class="field-label">تکرار رمز عبور</span><input type="password" name="password_confirm" autocomplete="new-password" required maxlength="256" data-pw-confirm></label>
-    <p class="form-hint">بی‌درنگ وارد برنامه می‌شوید؛ تأیید ایمیل، پیامک یا سرویس بیرونی لازم نیست.</p>
+    <p class="form-hint">${config.trialDays > 0 ? `پس از ثبت‌نام ${esc(String(config.trialDays))} روز اشتراک آزمایشی رایگان دارید.` : 'پس از ثبت‌نام برای استفاده باید یک پلن بخرید.'}</p>
     <button class="btn primary block" type="submit">ثبت‌نام</button>
     <div class="auth-links"><button class="link-btn" type="button" data-mode="signin">قبلاً حساب ساخته‌ام</button></div>
   </form>`;
 
   const draw = () => {
     if (mode === 'signup') {
-      formRoot.innerHTML = settings.registrationEnabled === false
+      formRoot.innerHTML = config.registrationEnabled === false
         ? `<div class="auth-setup"><strong>ثبت‌نام بسته است</strong><p>مدیر برنامه پذیرش حساب تازه را موقتاً غیرفعال کرده است.</p><button class="link-btn" type="button" data-mode="signin">بازگشت به ورود</button></div>`
         : signupForm();
       return;
@@ -495,7 +325,7 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
       const signup = form.dataset.form === 'signup';
       if (signup && values.password !== values.password_confirm) throw new Error('رمز عبور و تکرار آن یکسان نیستند.');
       const profile = signup
-        ? await createAccount({ fullName: values.full_name, identifier: values.identifier, password: values.password })
+        ? await signUp({ fullName: values.full_name, identifier: values.identifier, password: values.password })
         : await signIn({ identifier: values.identifier, password: values.password });
       if (typeof onAuthenticated === 'function') await onAuthenticated(profile);
     } catch (error) {
@@ -506,34 +336,15 @@ export function mountAuthScreen(root, { onAuthenticated, onDemo } = {}) {
   });
 
   draw();
-  if (!readAccounts().length) showMessage('هنوز حسابی روی این دستگاه ساخته نشده است؛ از «ساخت حساب تازه» شروع کنید.', 'info');
 
   return {
     showMessage,
     async completeLogin() {
-      const account = currentAccount();
-      if (!account) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
-      if (typeof onAuthenticated === 'function') await onAuthenticated(profileOf(account));
+      const user = await loadSession();
+      if (!user) throw new Error('نشست ورود پیدا نشد؛ دوباره وارد شوید.');
+      if (typeof onAuthenticated === 'function') await onAuthenticated(user);
     },
   };
 }
 
-
-/* ---------------- دسترسی به رکوردهای حساب برای ماژول اشتراک ---------------- */
-
-export function currentAccountRecord() { return currentAccount(); }
-
-export function getAccountRecord(id) {
-  return readAccounts().find((item) => item.id === id) || null;
-}
-
-export function patchAccountRecord(id, patch) {
-  const accounts = readAccounts();
-  const account = accounts.find((item) => item.id === id);
-  if (!account) throw new Error('حساب پیدا نشد.');
-  Object.assign(account, patch);
-  writeAccounts(accounts);
-  return account;
-}
-
-export function assertAdmin() { return requireAdmin(); }
+export { DEFAULT_SETTINGS };

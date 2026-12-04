@@ -8,7 +8,8 @@ import {
   addHabit, updateHabit, deleteHabit,
   addNote, updateNote, deleteNote,
   addGoal, updateGoal, deleteGoal,
-  PRIORITIES, STATUSES, REPEATS, PALETTE, HABIT_ICONS,
+  blockersOf,
+  PRIORITIES, STATUSES, REPEATS, PROJECT_STATUSES, REMINDER_OFFSETS, PALETTE, HABIT_ICONS,
 } from './store.js';
 
 function splitList(value, seps = /[،,\n]/) {
@@ -19,6 +20,22 @@ function splitList(value, seps = /[،,\n]/) {
 }
 
 /* ---------------- کار ---------------- */
+
+function dependencyOptions(task) {
+  const s = getState();
+  const current = new Set((task && task.blockedBy) || []);
+  const candidates = s.tasks
+    .filter((item) => item.id !== (task && task.id) && item.status !== 'done')
+    // از وابستگی حلقه‌ای پرهیز کن: کاری که خودش به این کار وابسته است، انتخاب نمی‌شود
+    .filter((item) => !(task && (item.blockedBy || []).includes(task.id)))
+    .slice(0, 60);
+  if (!candidates.length) return '<p class="tiny muted">کار باز دیگری برای وابستگی نیست.</p>';
+  return `<div class="dep-list">${candidates.map((item) => `<label class="dep-item">
+    <input type="checkbox" name="dep" value="${esc(item.id)}" ${current.has(item.id) ? 'checked' : ''}>
+    <span class="grow">${esc(item.title)}</span>
+    ${item.due ? `<span class="tiny muted">${esc(item.due)}</span>` : ''}
+  </label>`).join('')}</div>`;
+}
 
 export function openTaskModal(task = null, defaults = {}) {
   const s = getState();
@@ -33,6 +50,8 @@ export function openTaskModal(task = null, defaults = {}) {
       { name: 'title', label: 'عنوان کار', type: 'text', value: base.title || '', required: true, full: true, placeholder: 'مثلاً: آماده کردن گزارش هفتگی' },
       { name: 'projectId', label: 'پروژه', type: 'select', value: base.projectId ?? defaults.projectId ?? (s.projects[0] ? s.projects[0].id : ''), options: projectOptions },
       { name: 'due', label: 'موعد انجام', type: 'date', value: base.due ?? defaults.due ?? todayIso() },
+      { name: 'time', label: 'ساعت', type: 'time', value: base.time || '' },
+      { name: 'remindOffset', label: 'یادآوری', type: 'select', value: base.remindOffset == null ? (s.settings.defaultReminder ?? 10) : base.remindOffset, options: REMINDER_OFFSETS.map((r) => ({ value: r.value, label: r.label })) },
       { name: 'priority', label: 'اولویت', type: 'chips', full: true, value: base.priority || 'med', options: PRIORITIES.map((p) => ({ value: p.key, label: p.label })) },
       { name: 'status', label: 'وضعیت', type: 'select', value: base.status || defaults.status || 'todo', options: STATUSES.map((x) => ({ value: x.key, label: x.label })) },
       { name: 'repeat', label: 'تکرار', type: 'select', value: base.repeat || 'none', options: REPEATS.map((r) => ({ value: r.key, label: r.label })) },
@@ -41,19 +60,28 @@ export function openTaskModal(task = null, defaults = {}) {
       { name: 'subtasks', label: 'زیرکارها', type: 'textarea', rows: 3, full: true, value: (base.subtasks || []).map((x) => x.title).join('\n'), placeholder: 'هر خط یک زیرکار' },
       { name: 'note', label: 'توضیحات', type: 'textarea', rows: 3, full: true, value: base.note || '', placeholder: 'جزئیات، لینک یا یادآوری…' },
     ],
-    onSubmit(data) {
+    extra: `<div class="form-block">
+      <span class="field-label">وابستگی‌ها</span>
+      <p class="tiny muted">تا وقتی کارهای انتخاب‌شده انجام نشوند، این کار «مسدود» نشان داده می‌شود.</p>
+      ${dependencyOptions(task)}
+    </div>`,
+    onSubmit(data, { root }) {
       const subs = splitList(data.subtasks, /\n/);
       const existing = task ? (task.subtasks || []) : [];
       const subtasks = subs.map((title) => existing.find((x) => x.title === title) || { id: uid('sub'), title, done: false });
+      const blockedBy = [...root.querySelectorAll('input[name="dep"]:checked')].map((el) => el.value);
       const patch = {
         title: data.title.trim(),
         projectId: data.projectId || '',
         due: data.due || '',
+        time: String(data.time || '').slice(0, 5),
+        remindOffset: Number(data.remindOffset),
         priority: data.priority || 'med',
         repeat: data.repeat || 'none',
         estimate: Number(data.estimate) || 0,
         tags: splitList(data.tags),
         subtasks,
+        blockedBy,
         note: data.note || '',
       };
       if (task) {
@@ -69,10 +97,15 @@ export function openTaskModal(task = null, defaults = {}) {
 
   if (task) {
     const del = m.root.querySelector('[data-del]');
+    const blocking = getState().tasks.filter((item) => (item.blockedBy || []).includes(task.id));
+    if (blocking.length && del) {
+      del.title = `${toFa(blocking.length)} کار به این کار وابسته است`;
+    }
     if (del) {
       del.addEventListener('click', async () => {
         m.close();
-        if (await confirmDialog(`«${task.title}» حذف شود؟`)) {
+        const note = blocking.length ? ` ${toFa(blocking.length)} کار به آن وابسته است و از وابستگی خارج می‌شود.` : '';
+        if (await confirmDialog(`«${task.title}» حذف شود؟${note}`)) {
           deleteTask(task.id);
           toast('کار حذف شد');
         }
@@ -86,20 +119,35 @@ export function openTaskModal(task = null, defaults = {}) {
 
 export function openProjectModal(project = null) {
   const s = getState();
+  const stats = project ? {
+    open: s.tasks.filter((t) => t.projectId === project.id && t.status !== 'done').length,
+    total: s.tasks.filter((t) => t.projectId === project.id).length,
+  } : null;
   const m = formModal({
     title: project ? 'ویرایش پروژه' : 'پروژه جدید',
     submitLabel: project ? 'ذخیره' : 'افزودن پروژه',
     footerExtra: project ? `<button class="btn danger sm" data-del type="button">${icon('trash', 15)} حذف</button>` : '',
+    hint: stats ? `${toFa(stats.open)} کار باز از ${toFa(stats.total)} کار این پروژه` : '',
     fields: [
       { name: 'name', label: 'نام پروژه', type: 'text', value: project ? project.name : '', required: true, full: true, placeholder: 'مثلاً: پروژه کاری، خانه، مطالعه' },
+      { name: 'description', label: 'توضیح کوتاه', type: 'text', value: project ? project.description : '', full: true, placeholder: 'هدف این پروژه در یک جمله' },
+      { name: 'deadline', label: 'مهلت پروژه', type: 'date', value: project ? project.deadline : '' },
+      { name: 'status', label: 'وضعیت', type: 'select', value: project ? project.status : 'active', options: PROJECT_STATUSES.map((x) => ({ value: x.key, label: x.label })) },
       { name: 'color', label: 'رنگ', type: 'color', full: true, value: project ? project.color : PALETTE[s.projects.length % PALETTE.length], options: PALETTE },
     ],
     onSubmit(data) {
+      const patch = {
+        name: data.name.trim(),
+        description: data.description || '',
+        deadline: data.deadline || '',
+        status: data.status || 'active',
+        color: data.color || PALETTE[0],
+      };
       if (project) {
-        updateProject(project.id, { name: data.name.trim(), color: data.color || PALETTE[0] });
+        updateProject(project.id, patch);
         toast('پروژه به‌روزرسانی شد');
       } else {
-        addProject({ name: data.name.trim(), color: data.color || PALETTE[0] });
+        addProject(patch);
         toast('پروژه ساخته شد');
       }
     },
@@ -266,7 +314,7 @@ export function openSearch() {
       .forEach((h) => out.push({ kind: 'عادت', label: h.title, icon: 'repeat', go: `habit:${h.id}` }));
     s.goals.filter((g) => hit(g.title, g.note)).slice(0, 3)
       .forEach((g) => out.push({ kind: 'هدف', label: g.title, icon: 'target', go: `goal:${g.id}` }));
-    s.projects.filter((p) => hit(p.name)).slice(0, 4)
+    s.projects.filter((p) => hit(p.name, p.description)).slice(0, 4)
       .forEach((p) => out.push({ kind: 'پروژه', label: p.name, icon: 'folder', go: `project:${p.id}` }));
     return out;
   };
@@ -279,7 +327,7 @@ export function openSearch() {
           <span class="grow">${esc(r.label)}</span>
           <span class="palette-kind">${esc(r.kind)}</span>
         </div>`).join('')
-      : `<p class="empty small">نتیجه‌ای پیدا نشد</p>`;
+      : '<p class="empty small">نتیجه‌ای پیدا نشد</p>';
   };
 
   const openGo = (go) => {
@@ -303,3 +351,5 @@ export function openSearch() {
     if (row) openGo(row.dataset.go);
   });
 }
+
+export { blockersOf };

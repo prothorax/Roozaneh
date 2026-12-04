@@ -1,16 +1,24 @@
 /* نقطه شروع برنامه: مسیریابی، پوسته و رویدادهای عمومی */
 import { esc, toFa, pct } from './util.js';
 import { icon, closeModal, progress, toast, applyTheme, openModal } from './ui.js';
-import { WEEKDAYS, dayOfWeek, faDate, isoOf, todayIso } from './jalali.js';
-import { getState, subscribe, updateSettings, connectAccount, disconnectAccount, enterDemoMode, setAppearanceDefaults } from './store.js';
-import { getAppSettings, getSession, signOut, clearSession, mountAuthScreen } from './auth.js';
+import { WEEKDAYS, dayOfWeek, faDate, todayIso } from './jalali.js';
+import {
+  getState, subscribe, updateSettings, connectAccount, disconnectAccount,
+  setAppearanceDefaults, pullRemote,
+} from './store.js';
+import {
+  getAppSettings, loadConfig, loadSession, signOut, refreshAccounts, mountAuthScreen,
+} from './auth.js';
 import { applyBrand, brandMark } from './brand.js';
 import { initPasswordMeters } from './password.js';
-import { currentAccess } from './subscriptions.js';
+import { currentAccess, refreshPlans, refreshReceipts } from './subscriptions.js';
+import { createSyncAdapter } from './sync.js';
+import { startReminderWatch, checkReminders, notificationPermission } from './notifications.js';
 import { openTaskModal, openSearch } from './forms.js';
 import { dashboard } from './views/dashboard.js';
 import { tasks } from './views/tasks.js';
 import { board } from './views/board.js';
+import { projects } from './views/projects.js';
 import { calendar } from './views/calendar.js';
 import { habits } from './views/habits.js';
 import { focus } from './views/focus.js';
@@ -21,7 +29,7 @@ import { settings } from './views/settings.js';
 import { admin } from './views/admin.js';
 import { subscription } from './views/subscription.js';
 
-const BASE_VIEWS = [dashboard, tasks, board, calendar, habits, focus, notes, goals, stats, subscription, settings];
+const BASE_VIEWS = [dashboard, tasks, board, projects, calendar, habits, focus, notes, goals, stats, subscription, settings];
 const LOCKED_VIEWS = [subscription, settings];
 const VIEWS = [...BASE_VIEWS, admin];
 const byId = VIEWS.reduce((acc, v) => { acc[v.id] = v; return acc; }, {});
@@ -37,6 +45,8 @@ let appConfig = { configured: false, appName: 'روزانه', registrationEnable
 let accountProfile = null;
 let appReady = false;
 let authController = null;
+let syncState = 'saved';
+let adminDataLoaded = false;
 
 const actions = {};
 VIEWS.forEach((v) => Object.assign(actions, v.actions || {}));
@@ -48,7 +58,10 @@ actions['app:signout'] = async () => {
   await signOut();
   showAuthScreen('از حساب خارج شدید.');
 };
-actions['app:exitDemo'] = () => showAuthScreen('از حالت آزمایشی خارج شدید.');
+actions['app:sync'] = async () => {
+  const changed = await pullRemote();
+  toast(changed ? 'اطلاعات تازه از سرور دریافت شد' : 'همه‌چیز به‌روز است');
+};
 actions['app:navMore'] = () => {
   const visibleViews = availableViews();
   openModal({
@@ -71,6 +84,7 @@ actions['app:navMore'] = () => {
     },
   });
 };
+
 let deferredInstallPrompt = null;
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
@@ -81,7 +95,7 @@ window.addEventListener('appinstalled', () => {
   toast('روزانه روی دستگاه نصب شد');
 });
 window.addEventListener('roozaneh:storage-error', () => {
-  toast('ذخیره‌سازی ناموفق بود؛ فضای خالی کنید یا از اطلاعات خروجی پشتیبان بگیرید.', 'error', 5000);
+  toast('ذخیره‌سازی محلی ناموفق بود؛ فضای خالی کنید یا از اطلاعات خروجی پشتیبان بگیرید.', 'error', 5000);
 });
 
 actions['app:install'] = async () => {
@@ -106,7 +120,7 @@ actions['app:install'] = async () => {
     : 'از منوی مرورگر گزینهٔ «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.';
   openModal({
     title: 'نصب روزانه',
-    body: `<p class="confirm-text">${instructions}</p><p class="small muted">حساب و همهٔ داده‌ها روی همین دستگاه می‌مانند و به اینترنت نیازی ندارند.</p>`,
+    body: `<p class="confirm-text">${instructions}</p><p class="small muted">حساب شما روی سرور است؛ با نصب برنامه هم از هر دستگاهی به همان اطلاعات می‌رسید.</p>`,
     footer: '<span class="grow"></span><button class="btn primary" data-close type="button">متوجه شدم</button>',
   });
 };
@@ -118,9 +132,9 @@ actions['app:theme'] = () => {
   updateSettings({ theme: next });
 };
 
-/* حساب کاربری بدون اشتراک فعال فقط بخش اشتراک و تنظیمات را می‌بیند؛ مدیر و حالت آزمایشی قفل نمی‌شوند. */
+/* حساب کاربری بدون اشتراک فعال فقط بخش اشتراک و تنظیمات را می‌بیند؛ مدیر قفل نمی‌شود. */
 function accessLocked() {
-  if (!accountProfile || accountProfile.isDemo) return false;
+  if (!accountProfile) return false;
   return !currentAccess().allowed;
 }
 
@@ -147,6 +161,13 @@ function errorCard(err) {
   </div></section>`;
 }
 
+function syncLabel() {
+  if (syncState === 'saving') return 'در حال ذخیره…';
+  if (syncState === 'offline') return 'آفلاین';
+  if (syncState === 'blocked') return 'اشتراک لازم است';
+  return 'همگام';
+}
+
 function renderSidebar(s, activeId) {
   const today = todayIso();
   const open = s.tasks.filter((t) => t.status !== 'done');
@@ -154,7 +175,7 @@ function renderSidebar(s, activeId) {
   const todayTasks = s.tasks.filter((t) => t.due === today);
   const doneToday = todayTasks.filter((t) => t.status === 'done').length;
   const p = pct(doneToday, todayTasks.length);
-  const FIRST_ON_MOBILE = ['dashboard', 'tasks', 'calendar', 'habits', 'focus'];
+  const FIRST_ON_MOBILE = ['dashboard', 'tasks', 'projects', 'calendar', 'habits'];
   const activeIsExtra = !FIRST_ON_MOBILE.includes(activeId);
 
   sidebarEl.innerHTML = `
@@ -188,7 +209,7 @@ function renderSidebar(s, activeId) {
     <div class="side-foot">
       <button class="btn primary block" data-act="app:newtask">${icon('plus', 16)} کار جدید</button>
       <button class="btn ghost block" data-act="app:search">${icon('search', 16)} جست‌وجوی سریع <span class="kbd">⌘K</span></button>
-      ${accountProfile && !accountProfile.isDemo ? `<button class="btn danger block" data-act="app:signout">خروج از حساب</button>` : ''}
+      <button class="btn ghost block" data-act="app:signout">خروج از حساب</button>
     </div>
   `;
 }
@@ -202,6 +223,7 @@ function renderTopbar(s, view) {
       ${view.id === 'dashboard' ? '' : `<p class="topbar-sub">${WEEKDAYS[dayOfWeek(today)]}، ${faDate(today)}</p>`}
     </div>
     <div class="topbar-actions">
+      <button class="chip sync-chip ${syncState}" data-act="app:sync" type="button" aria-label="وضعیت همگام‌سازی">${icon('reset', 13)}${syncLabel()}</button>
       <button class="icon-btn" data-act="app:search" aria-label="جست‌وجو">${icon('search', 18)}</button>
       <button class="icon-btn" data-act="app:theme" aria-label="تغییر تم">${icon(light ? 'moon' : 'sun', 18)}</button>
       <button class="btn primary" data-act="app:newtask">${icon('plus', 16)}<span>کار جدید</span></button>
@@ -221,12 +243,10 @@ function render() {
   if (accessLocked()) sidebarEl.querySelectorAll('.side-card').forEach((el) => el.remove());
   renderTopbar(s, view);
   if (accessLocked()) topbarEl.querySelectorAll('[data-act="app:search"], [data-act="app:newtask"]').forEach((el) => el.remove());
-  const demoNotice = accountProfile.isDemo
-    ? 'حالت آزمایشی — داده‌ها فقط در این مرورگر ذخیره می‌شوند و جدا از حساب‌های شما می‌مانند.'
-    : String(appConfig.announcement || '').trim();
-  announcementEl.hidden = !demoNotice;
-  announcementEl.textContent = demoNotice;
-  announcementEl.classList.toggle('demo-announcement', Boolean(accountProfile.isDemo));
+  const notice = String(appConfig.announcement || '').trim();
+  announcementEl.hidden = !notice;
+  announcementEl.textContent = notice;
+  announcementEl.classList.remove('demo-announcement');
 
   const activeEl = document.activeElement;
   const keepId = activeEl && viewEl.contains(activeEl) && activeEl.id ? activeEl.id : null;
@@ -270,8 +290,6 @@ function scheduleRender() {
     scheduleTimer = null;
     render();
   };
-  // اگر مرورگر در پس‌زمینه باشد requestAnimationFrame اجرا نمی‌شود؛
-  // زمان‌بند پشتیبان تضمین می‌کند تغییرها همیشه روی صفحه بیایند.
   requestAnimationFrame(run);
   scheduleTimer = setTimeout(run, 80);
 }
@@ -287,11 +305,11 @@ document.addEventListener('click', (e) => {
   try {
     const result = handler({ ...el.dataset }, el, e);
     if (result && typeof result.catch === 'function') {
-      result.catch((err) => { console.error(err); toast('انجام این کار ممکن نشد', 'error'); });
+      result.catch((err) => { console.error(err); toast((err && err.message) || 'انجام این کار ممکن نشد', 'error'); });
     }
   } catch (err) {
     console.error(err);
-    toast('انجام این کار ممکن نشد', 'error');
+    toast((err && err.message) || 'انجام این کار ممکن نشد', 'error');
   }
 });
 
@@ -317,6 +335,7 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('hashchange', () => {
   render();
   window.scrollTo(0, 0);
+  if (currentId() === 'admin') loadAdminData();
 });
 
 if (window.matchMedia) {
@@ -340,38 +359,71 @@ window.addEventListener('roozaneh:config-updated', (event) => {
   render();
 });
 
+window.addEventListener('roozaneh:sync-status', (event) => {
+  syncState = event.detail || 'saved';
+  const chip = topbarEl.querySelector('.sync-chip');
+  if (chip) {
+    chip.className = `chip sync-chip ${syncState}`;
+    chip.innerHTML = `${icon('reset', 13)}${syncLabel()}`;
+  }
+});
+
+let syncErrorShown = false;
+window.addEventListener('roozaneh:sync-error', (event) => {
+  syncState = 'offline';
+  const chip = topbarEl.querySelector('.sync-chip');
+  if (chip) {
+    chip.className = 'chip sync-chip offline';
+    chip.innerHTML = `${icon('alert', 13)}${syncLabel()}`;
+  }
+  if (!syncErrorShown) {
+    syncErrorShown = true;
+    toast(event.detail || 'همگام‌سازی انجام نشد؛ تغییرها روی دستگاه نگه داشته می‌شوند', 'warn', 5000);
+    setTimeout(() => { syncErrorShown = false; }, 20000);
+  }
+});
+
+/* ---------------- ورود و آماده‌سازی ---------------- */
+
+async function loadBilling(profile) {
+  const tasksList = [refreshPlans()];
+  if (profile && profile.role === 'admin') {
+    tasksList.push(refreshReceipts({ all: true }));
+    tasksList.push(refreshAccounts());
+  } else {
+    tasksList.push(refreshReceipts());
+  }
+  await Promise.allSettled(tasksList);
+}
+
+async function loadAdminData() {
+  if (!accountProfile || accountProfile.role !== 'admin') return;
+  await loadBilling(accountProfile);
+  adminDataLoaded = true;
+  render();
+}
+
 async function onAuthenticated(profile) {
-  if (accountProfile && accountProfile.isDemo) { clearSession(); return; }
   if (!profile || !profile.id) throw new Error('پروفایل حساب پیدا نشد.');
   accountProfile = profile;
+  setAppearanceDefaults(appConfig);
   try {
-    await connectAccount(profile.id);
+    await connectAccount(profile.id, createSyncAdapter());
   } catch (error) {
     accountProfile = null;
     disconnectAccount();
     throw error;
   }
+  await loadBilling(profile);
   appReady = true;
   authRoot.hidden = true;
   appRoot.hidden = false;
   applyBrand(appConfig);
+  document.title = `${appConfig.appName || 'روزانه'} — مدیریت کارهای روزمره`;
   render();
-}
-
-function onDemoRequested() {
-  clearSession();
-  enterDemoMode();
-  accountProfile = {
-    id: 'local-demo',
-    full_name: 'کاربر آزمایشی',
-    role: 'demo',
-    isDemo: true,
-  };
-  appReady = true;
-  authRoot.hidden = true;
-  appRoot.hidden = false;
-  document.title = `${appConfig.appName || 'روزانه'} — نسخهٔ آزمایشی`;
-  render();
+  startReminderWatch();
+  checkReminders().catch(() => {});
+  if (profile.role === 'admin') adminDataLoaded = true;
 }
 
 function showAuthScreen(message = '') {
@@ -382,35 +434,68 @@ function showAuthScreen(message = '') {
   authRoot.hidden = false;
   applyBrand(appConfig);
   authController = mountAuthScreen(authRoot, {
-    config: appConfig,
     onAuthenticated,
     onSignedOut: () => showAuthScreen(),
-    onDemo: onDemoRequested,
   });
   if (message) authController.showMessage(message, 'success');
+}
+
+function serverErrorScreen(error) {
+  authRoot.innerHTML = `<main class="auth-shell"><section class="auth-card">
+    <div class="auth-brand"><span class="brand-mark">${esc(appConfig.brandText || 'روز')}</span><div><h1>${esc(appConfig.appName)}</h1><p>ارتباط با سرور برقرار نشد</p></div></div>
+    <div class="auth-message error" role="alert">${esc(error.message || 'خطای نامشخص')}</div>
+    <p class="small muted">اگر پایگاه‌داده تازه راه‌اندازی شده، چند لحظه صبر کنید و دوباره تلاش کنید.</p>
+    <button class="btn primary block" type="button" data-retry>تلاش دوباره</button>
+  </section></main>`;
+  authRoot.hidden = false;
+  authRoot.querySelector('[data-retry]').addEventListener('click', () => startApp());
 }
 
 async function startApp() {
   appRoot.hidden = true;
   authRoot.hidden = false;
+  authRoot.innerHTML = '<main class="auth-shell"><section class="auth-card"><p class="small muted" style="text-align:center">در حال اتصال به سرور…</p></section></main>';
+  try {
+    await loadConfig();
+  } catch (error) {
+    serverErrorScreen(error);
+    return;
+  }
   appConfig = { ...getAppSettings(), configured: true };
   setAppearanceDefaults(appConfig);
   applyBrand(appConfig);
   authController = mountAuthScreen(authRoot, {
-    config: appConfig,
     onAuthenticated,
     onSignedOut: () => showAuthScreen(),
-    onDemo: onDemoRequested,
   });
-  if (getSession()) {
-    try {
-      await authController.completeLogin();
-    } catch (error) {
-      if (authController) authController.showMessage(error.message, 'error');
-    }
+  try {
+    const session = await loadSession();
+    if (session) await onAuthenticated(session);
+  } catch (error) {
+    if (error && error.status === 401) return;
+    authController.showMessage(error.message, 'error');
   }
 }
+
+/* به‌روزرسانی دوره‌ای: دریافت تغییرهای دستگاه‌های دیگر و تازه‌سازی اشتراک */
+setInterval(() => {
+  if (!appReady || document.visibilityState !== 'visible') return;
+  pullRemote().catch(() => {});
+}, 60000);
+
+document.addEventListener('visibilitychange', () => {
+  if (!appReady || document.visibilityState !== 'visible') return;
+  pullRemote().catch(() => {});
+  loadSession().then((session) => {
+    if (!session) return;
+    accountProfile = { ...accountProfile, ...session };
+    render();
+  }).catch(() => {});
+  checkReminders().catch(() => {});
+});
 
 subscribe(scheduleRender);
 initPasswordMeters();
 startApp();
+
+export { notificationPermission };

@@ -147,7 +147,7 @@ export const subscription = {
       if (element) element.disabled = true;
       try {
         const image = await compressReceipt(file);
-        submitReceipt({ planId: selectedPlanId, image, trackingCode: tracking });
+        await submitReceipt({ planId: selectedPlanId, image, trackingCode: tracking });
         selectedPlanId = '';
         toast('فیش ارسال شد؛ پس از تأیید مدیر، اشتراک فعال می‌شود');
         emit();
