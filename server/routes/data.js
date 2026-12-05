@@ -20,6 +20,7 @@ export function emptyDoc() {
     notes: [],
     goals: [],
     sessions: [],
+    templates: [],
     tombstones: {},
     updatedAt: 0,
   };

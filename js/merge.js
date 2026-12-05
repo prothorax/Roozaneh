@@ -1,6 +1,6 @@
 /* ادغام داده‌های دو دستگاه بر پایهٔ «آخرین تغییر برنده» — هم در مرورگر و هم در سرور استفاده می‌شود */
 
-export const MERGE_COLLECTIONS = ['projects', 'tasks', 'habits', 'notes', 'goals', 'sessions'];
+export const MERGE_COLLECTIONS = ['projects', 'tasks', 'habits', 'notes', 'goals', 'sessions', 'templates'];
 const TOMBSTONE_TTL = 120 * 24 * 60 * 60 * 1000;
 const MAX_TOMBSTONES = 4000;
 

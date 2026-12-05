@@ -1,6 +1,6 @@
 /* وضعیت برنامه، ذخیره‌سازی محلی، همگام‌سازی با سرور و عملیات پایه */
 import { uid, uniq } from './util.js';
-import { todayIso, addDays, addJalaliMonths, weekStartIso, isoOf, isValidIso } from './jalali.js';
+import { todayIso, addDays, addJalaliMonths, weekStartIso, isoOf, isValidIso, dayDiff } from './jalali.js';
 import { mergeDoc, MERGE_COLLECTIONS } from './merge.js';
 
 const KEY = 'roozaneh.state.v1';
@@ -73,6 +73,7 @@ function emptyShape() {
     notes: [],
     goals: [],
     sessions: [],
+    templates: [],
     tombstones: {},
     updatedAt: Date.now(),
   };
@@ -337,6 +338,26 @@ function normalize(input) {
     };
   }).filter((session) => session.date);
 
+  s.templates = rows('templates').slice(0, 200).map((tpl) => ({
+    id: safeText(tpl.id, uid('tpl'), 128),
+    name: safeText(tpl.name, 'الگو', 120),
+    title: safeText(tpl.title, 'کار جدید', 500),
+    note: safeText(tpl.note, '', 10000),
+    priority: PRIORITIES.some((item) => item.key === tpl.priority) ? tpl.priority : 'med',
+    projectId: safeText(tpl.projectId, '', 128),
+    tags: safeStringList(tpl.tags),
+    subtasks: Array.isArray(tpl.subtasks)
+      ? tpl.subtasks.filter((item) => typeof item === 'string').map((item) => safeText(item, '', 500)).filter(Boolean).slice(0, 100)
+      : [],
+    repeat: REPEATS.some((item) => item.key === tpl.repeat) ? tpl.repeat : 'none',
+    time: safeTime(tpl.time),
+    remindOffset: safeNumber(tpl.remindOffset, -1, 10080, 10),
+    estimate: safeNumber(tpl.estimate, 0, 1440, 0),
+    dueOffset: safeNumber(tpl.dueOffset, -1, 365, -1),
+    createdAt: safeTimestamp(tpl.createdAt, now),
+    updatedAt: safeTimestamp(tpl.updatedAt, safeTimestamp(tpl.createdAt, now)),
+  }));
+
   s.tombstones = normalizeTombstones(source.tombstones);
   s.settingsUpdatedAt = safeTimestamp(source.settingsUpdatedAt, 0);
   s.updatedAt = safeTimestamp(source.updatedAt, now);
@@ -483,6 +504,7 @@ function contentKey(doc) {
     notes: doc.notes,
     goals: doc.goals,
     sessions: doc.sessions,
+    templates: doc.templates,
   });
 }
 
@@ -702,6 +724,93 @@ export function restoreTasks(list) {
   });
 }
 
+/* ویرایش گروهی در یک تغییر: patch روی همهٔ کارها، افزودن برچسب و تغییر وضعیت. شمار کارهای تغییرکرده را برمی‌گرداند. */
+export function bulkUpdateTasks(ids, patch = {}, { addTags = [] } = {}) {
+  const wanted = new Set(ids);
+  const { status, ...rest } = patch;
+  let count = 0;
+  mutate((s) => {
+    // روی نسخهٔ کپی می‌چرخیم چون انجام‌دادن کار تکراری، کار تازه به ابتدای فهرست می‌افزاید
+    [...s.tasks].forEach((t) => {
+      if (!wanted.has(t.id)) return;
+      count += 1;
+      Object.assign(t, rest);
+      if (addTags.length) t.tags = uniq([...(t.tags || []), ...addTags]).slice(0, 100);
+      if ('due' in rest) t.remindAt = computeRemindAt(t.due, t.time, t.remindOffset);
+      if (status && status !== t.status) {
+        if (status === 'done') completeTask(s, t);
+        else { t.status = status; t.doneAt = null; }
+      }
+    });
+  });
+  return count;
+}
+
+/* حذف گروهی؛ نسخهٔ کارهای حذف‌شده را برای «بازگردانی» برمی‌گرداند */
+export function bulkDeleteTasks(ids) {
+  const wanted = new Set(ids);
+  let removed = [];
+  mutate((s) => {
+    removed = s.tasks.filter((t) => wanted.has(t.id)).map((t) => JSON.parse(JSON.stringify(t)));
+    s.tasks = s.tasks.filter((t) => !wanted.has(t.id));
+    s.tasks.forEach((t) => {
+      if (Array.isArray(t.blockedBy) && t.blockedBy.some((id) => wanted.has(id))) {
+        t.blockedBy = t.blockedBy.filter((id) => !wanted.has(id));
+      }
+    });
+  });
+  return removed;
+}
+
+/* ---------------- الگوی کار ---------------- */
+
+export function addTemplateFromTask(task, name = '') {
+  const today = todayIso();
+  let dueOffset = -1;
+  if (task.due && isValidIso(task.due)) dueOffset = Math.max(0, Math.min(365, dayDiff(task.due, today)));
+  const tpl = {
+    id: uid('tpl'),
+    name: String(name || task.title || 'الگو').trim().slice(0, 120) || 'الگو',
+    title: task.title,
+    note: task.note || '',
+    priority: task.priority || 'med',
+    projectId: task.projectId || '',
+    tags: [...(task.tags || [])],
+    subtasks: (task.subtasks || []).map((x) => x.title).filter(Boolean),
+    repeat: task.repeat || 'none',
+    time: task.time || '',
+    remindOffset: Number.isFinite(Number(task.remindOffset)) ? Number(task.remindOffset) : 10,
+    estimate: Number(task.estimate) || 0,
+    dueOffset,
+    createdAt: Date.now(),
+  };
+  mutate((s) => { s.templates.unshift(tpl); s.templates = s.templates.slice(0, 200); });
+  return tpl;
+}
+
+export function deleteTemplate(id) {
+  mutate((s) => { s.templates = s.templates.filter((x) => x.id !== id); });
+}
+
+export function createTaskFromTemplate(id) {
+  const tpl = state.templates.find((x) => x.id === id);
+  if (!tpl) return null;
+  const projectId = tpl.projectId && state.projects.some((p) => p.id === tpl.projectId) ? tpl.projectId : '';
+  return addTask({
+    title: tpl.title,
+    note: tpl.note,
+    priority: tpl.priority,
+    projectId,
+    tags: [...tpl.tags],
+    subtasks: tpl.subtasks.map((title) => ({ id: uid('sub'), title, done: false })),
+    repeat: tpl.repeat,
+    time: tpl.time,
+    remindOffset: tpl.remindOffset,
+    estimate: tpl.estimate,
+    due: tpl.dueOffset >= 0 ? addDays(todayIso(), tpl.dueOffset) : '',
+  });
+}
+
 export function nextRepeatDate(iso, repeat) {
   if (!iso) return '';
   if (repeat === 'daily') return addDays(iso, 1);
@@ -710,27 +819,32 @@ export function nextRepeatDate(iso, repeat) {
   return iso;
 }
 
+/* انجام‌دادن کار؛ کار تکرارشونده نمونهٔ بعدی‌اش را می‌سازد */
+function completeTask(s, t) {
+  if (t.repeat !== 'none' && t.due) {
+    const nextDue = nextRepeatDate(t.due, t.repeat);
+    const clone = {
+      ...t,
+      id: uid('tsk'),
+      status: 'todo',
+      doneAt: null,
+      createdAt: Date.now(),
+      due: nextDue,
+      remindAt: computeRemindAt(nextDue, t.time, t.remindOffset),
+      subtasks: (t.subtasks || []).map((x) => ({ ...x, done: false })),
+    };
+    s.tasks.unshift(clone);
+  }
+  t.status = 'done';
+  t.doneAt = Date.now();
+}
+
 export function setTaskDone(id, done) {
   mutate((s) => {
     const t = s.tasks.find((x) => x.id === id);
     if (!t) return;
     if (done) {
-      if (t.repeat !== 'none' && t.due) {
-        const nextDue = nextRepeatDate(t.due, t.repeat);
-        const clone = {
-          ...t,
-          id: uid('tsk'),
-          status: 'todo',
-          doneAt: null,
-          createdAt: Date.now(),
-          due: nextDue,
-          remindAt: computeRemindAt(nextDue, t.time, t.remindOffset),
-          subtasks: (t.subtasks || []).map((x) => ({ ...x, done: false })),
-        };
-        s.tasks.unshift(clone);
-      }
-      t.status = 'done';
-      t.doneAt = Date.now();
+      completeTask(s, t);
     } else {
       t.status = 'todo';
       t.doneAt = null;

@@ -3,7 +3,7 @@ import { esc, toFa, uid } from './util.js';
 import { todayIso } from './jalali.js';
 import { formModal, openModal, confirmDialog, toast, icon } from './ui.js';
 import {
-  getState, taskById, addTask, updateTask, deleteTask, setTaskStatus, restoreTasks,
+  getState, taskById, addTask, updateTask, deleteTask, setTaskStatus, restoreTasks, addTemplateFromTask,
   addProject, updateProject, deleteProject,
   addHabit, updateHabit, deleteHabit,
   addNote, updateNote, deleteNote,
@@ -45,7 +45,8 @@ export function openTaskModal(task = null, defaults = {}) {
     title: task ? 'ویرایش کار' : 'کار جدید',
     wide: true,
     submitLabel: task ? 'ذخیره تغییرات' : 'افزودن کار',
-    footerExtra: task ? `<button class="btn danger sm" data-del type="button">${icon('trash', 15)} حذف</button>` : '',
+    footerExtra: task ? `<button class="btn danger sm" data-del type="button">${icon('trash', 15)} حذف</button>
+      <button class="btn ghost sm" data-tpl type="button">${icon('layers', 15)} ذخیره به‌عنوان الگو</button>` : '',
     fields: [
       { name: 'title', label: 'عنوان کار', type: 'text', value: base.title || '', required: true, full: true, placeholder: 'مثلاً: آماده کردن گزارش هفتگی' },
       { name: 'projectId', label: 'پروژه', type: 'select', value: base.projectId ?? defaults.projectId ?? (s.projects[0] ? s.projects[0].id : ''), options: projectOptions },
@@ -96,6 +97,14 @@ export function openTaskModal(task = null, defaults = {}) {
   });
 
   if (task) {
+    const tplBtn = m.root.querySelector('[data-tpl]');
+    if (tplBtn) {
+      tplBtn.addEventListener('click', () => {
+        addTemplateFromTask(taskById(task.id) || task);
+        m.close();
+        toast('الگو ذخیره شد؛ از «الگوها» در بخش کارها استفاده کنید');
+      });
+    }
     const del = m.root.querySelector('[data-del]');
     const blocking = getState().tasks.filter((item) => (item.blockedBy || []).includes(task.id));
     if (blocking.length && del) {

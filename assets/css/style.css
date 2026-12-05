@@ -869,6 +869,24 @@ body.modal-open { overflow: hidden; }
 .toast.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .toast.error { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 .toast.out { animation: toastOut 0.2s ease forwards; }
+/* ---------- انتخاب گروهی و الگوها ---------- */
+
+.bulk-bar {
+  position: sticky; top: 8px; z-index: 30;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+.bulk-bar select { width: auto; flex: 0 0 auto; min-height: 34px; padding: 5px 10px; font-size: calc(12.5px * var(--font-scale, 1)); }
+.bulk-count { margin-inline-end: auto; font-size: calc(13px * var(--font-scale, 1)); }
+.btn.on { border-color: var(--accent); color: var(--accent); }
+.task.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); }
+.tpl-list { display: flex; flex-direction: column; gap: 8px; }
+.tpl-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+
 .toast-action {
   pointer-events: auto;
   margin-inline-start: 6px;

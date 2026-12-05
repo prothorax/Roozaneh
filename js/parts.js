@@ -10,7 +10,10 @@ function faTime(iso) {
   return toFa(`${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`);
 }
 
-export function taskRow(t) {
+/* opts: { select, selected } برای حالت انتخاب گروهی (وقتی با map مستقیم صدا زده شود، opts عدد است و نادیده گرفته می‌شود) */
+export function taskRow(t, opts) {
+  const select = Boolean(opts && opts.select);
+  const picked = select && Boolean(opts.selected);
   const prj = projectOf(t.projectId);
   const done = t.status === 'done';
   const subs = t.subtasks || [];
@@ -19,9 +22,9 @@ export function taskRow(t) {
   const pr = priorityOf(t.priority);
   const blocked = !done && isBlocked(t);
 
-  return `<div class="task prio-${esc(t.priority)} ${done ? 'done' : ''} ${blocked ? 'blocked' : ''}" data-act="task:open" data-id="${esc(t.id)}">
-    <button class="tcheck" data-act="task:toggle" data-id="${esc(t.id)}" aria-label="${done ? 'برگرداندن' : 'انجام شد'}">
-      ${done ? icon('check', 13) : ''}
+  return `<div class="task prio-${esc(t.priority)} ${done ? 'done' : ''} ${blocked ? 'blocked' : ''} ${select ? 'select-mode' : ''} ${picked ? 'selected' : ''}" data-act="${select ? 'task:select' : 'task:open'}" data-id="${esc(t.id)}">
+    <button class="tcheck ${picked ? 'on' : ''}" data-act="${select ? 'task:select' : 'task:toggle'}" data-id="${esc(t.id)}" aria-label="${select ? (picked ? 'لغو انتخاب' : 'انتخاب') : (done ? 'برگرداندن' : 'انجام شد')}">
+      ${select ? (picked ? icon('check', 13) : '') : (done ? icon('check', 13) : '')}
     </button>
     <div class="tmain">
       <div class="ttitle">${esc(t.title)}</div>
