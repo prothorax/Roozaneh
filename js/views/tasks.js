@@ -2,10 +2,11 @@
 import { esc, toFa, uniq, debounce } from '../util.js';
 import { icon, toast, emptyState, confirmDialog } from '../ui.js';
 import { taskRow } from '../parts.js';
-import { todayIso, addDays } from '../jalali.js';
+import { todayIso, addDays, faDate } from '../jalali.js';
+import { parseQuickAdd } from '../quickadd.js';
 import {
   getState, taskById, addTask, setTaskDone, mutate, sortTasks,
-  emit, PRIORITIES, projectOf,
+  emit, PRIORITIES, projectOf, restoreTasks,
 } from '../store.js';
 import { openTaskModal, openProjectModal } from '../forms.js';
 
@@ -99,7 +100,7 @@ export const tasks = {
       </div>
 
       <form class="quick-add" id="quickForm">
-        <input id="quickInput" type="text" placeholder="افزودن سریع کار… (Enter)" autocomplete="off" value="">
+        <input id="quickInput" type="text" placeholder="افزودن سریع: ارسال گزارش فردا ساعت ۱۴ !فوری #کار @پروژه" autocomplete="off" value="">
         <button class="btn primary" type="submit" aria-label="افزودن">${icon('plus', 17)}</button>
       </form>
 
@@ -154,10 +155,20 @@ export const tasks = {
         const title = (input.value || '').trim();
         if (!title) { input.focus(); return; }
         const s = getState();
-        const projectId = filters.project !== 'all' ? filters.project : (s.projects[0] ? s.projects[0].id : '');
-        addTask({ title, due: todayIso(), projectId, priority: filters.priority !== 'all' ? filters.priority : 'med' });
+        const parsed = parseQuickAdd(title, { projects: s.projects });
+        const fallbackProject = filters.project !== 'all' ? filters.project : (s.projects[0] ? s.projects[0].id : '');
+        addTask({
+          title: parsed.title,
+          due: parsed.due || todayIso(),
+          time: parsed.time || '',
+          projectId: parsed.projectId ?? fallbackProject,
+          priority: parsed.priority || (filters.priority !== 'all' ? filters.priority : 'med'),
+          tags: parsed.tags,
+          repeat: parsed.repeat || 'none',
+          estimate: parsed.estimate || 0,
+        });
         input.value = '';
-        toast('کار اضافه شد');
+        toast(parsed.due ? `کار اضافه شد · ${faDate(parsed.due)}${parsed.time ? ` · ${toFa(parsed.time)}` : ''}` : 'کار اضافه شد');
         setTimeout(() => {
           const again = document.getElementById('quickInput');
           if (again) again.focus();
@@ -181,8 +192,9 @@ export const tasks = {
       if (!done.length) { toast('کار انجام‌شده‌ای برای پاک کردن نیست', 'warn'); return; }
       const ok = await confirmDialog(`${toFa(done.length)} کار انجام‌شده برای همیشه حذف شود؟`);
       if (!ok) return;
+      const removed = done.map((t) => ({ ...t }));
       mutate((s) => { s.tasks = s.tasks.filter((t) => t.status !== 'done'); });
-      toast('کارهای انجام‌شده پاک شدند');
+      toast('کارهای انجام‌شده پاک شدند', 'success', 7000, { label: 'بازگردانی', onClick: () => restoreTasks(removed) });
     },
   },
 };

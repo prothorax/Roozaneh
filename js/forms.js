@@ -3,7 +3,7 @@ import { esc, toFa, uid } from './util.js';
 import { todayIso } from './jalali.js';
 import { formModal, openModal, confirmDialog, toast, icon } from './ui.js';
 import {
-  getState, taskById, addTask, updateTask, deleteTask, setTaskStatus,
+  getState, taskById, addTask, updateTask, deleteTask, setTaskStatus, restoreTasks,
   addProject, updateProject, deleteProject,
   addHabit, updateHabit, deleteHabit,
   addNote, updateNote, deleteNote,
@@ -106,8 +106,9 @@ export function openTaskModal(task = null, defaults = {}) {
         m.close();
         const note = blocking.length ? ` ${toFa(blocking.length)} کار به آن وابسته است و از وابستگی خارج می‌شود.` : '';
         if (await confirmDialog(`«${task.title}» حذف شود؟${note}`)) {
+          const removed = JSON.parse(JSON.stringify(task));
           deleteTask(task.id);
-          toast('کار حذف شد');
+          toast('کار حذف شد', 'success', 7000, { label: 'بازگردانی', onClick: () => restoreTasks(removed) });
         }
       });
     }

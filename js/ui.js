@@ -86,17 +86,27 @@ export function applyTheme(settings) {
 
 /* ---------------- توست ---------------- */
 
-export function toast(message, type = 'success', ms = 2600) {
+/* action: { label, onClick } — دکمه‌ای مثل «بازگردانی» کنار پیام */
+export function toast(message, type = 'success', ms = 2600, action = null) {
   const root = document.getElementById('toast-root');
   if (!root) return;
   const el = document.createElement('div');
   el.className = `toast ${type}`;
-  el.innerHTML = `${icon(type === 'error' || type === 'warn' ? 'alert' : 'checkCircle', 16)}<span>${esc(message)}</span>`;
+  el.innerHTML = `${icon(type === 'error' || type === 'warn' ? 'alert' : 'checkCircle', 16)}<span>${esc(message)}</span>${action ? `<button type="button" class="toast-action">${esc(action.label)}</button>` : ''}`;
   root.appendChild(el);
-  setTimeout(() => {
+  let timer = null;
+  const dismiss = () => {
+    clearTimeout(timer);
     el.classList.add('out');
     setTimeout(() => el.remove(), 240);
-  }, ms);
+  };
+  if (action) {
+    el.querySelector('.toast-action').addEventListener('click', () => {
+      dismiss();
+      try { action.onClick(); } catch (error) { console.error(error); }
+    });
+  }
+  timer = setTimeout(dismiss, ms);
 }
 
 /* ---------------- مودال ---------------- */

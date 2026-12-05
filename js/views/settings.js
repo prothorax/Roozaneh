@@ -6,6 +6,7 @@ import {
   resetAll, clearAll, MAX_BACKUP_BYTES, REMINDER_OFFSETS,
 } from '../store.js';
 import { openProjectModal } from '../forms.js';
+import { buildICS } from '../ics.js';
 import { updateProfileName, changePassword, getSession } from '../auth.js';
 import { subscriptionSummary, currentAccess } from '../subscriptions.js';
 import {
@@ -143,6 +144,10 @@ function dataHTML(s) {
       <div class="set-row">
         <div class="set-label"><strong>خروجی صفحه‌گسترده (CSV)</strong><span>کارها برای باز کردن در اکسل یا گوگل‌شیت</span></div>
         <button class="btn ghost sm" data-act="set:exportCsv">${icon('download', 15)} خروجی CSV</button>
+      </div>
+      <div class="set-row">
+        <div class="set-label"><strong>خروجی تقویم (ICS)</strong><span>کارهای باز دارای موعد برای تقویم گوشی، گوگل و اپل</span></div>
+        <button class="btn ghost sm" data-act="set:exportIcs">${icon('calendar', 15)} خروجی ICS</button>
       </div>
       <div class="set-row">
         <div class="set-label"><strong>بازگردانی پشتیبان</strong><span>پیش از اعمال، خلاصهٔ فایل نشان داده می‌شود</span></div>
@@ -427,6 +432,13 @@ export const settings = {
     },
     'set:export': () => download(`roozaneh-backup-${stamp()}.json`, exportJSON()),
     'set:exportCsv': () => download(`roozaneh-tasks-${stamp()}.csv`, exportCSV(), 'text/csv;charset=utf-8'),
+    'set:exportIcs': () => {
+      const st = getState();
+      const names = new Map(st.projects.map((p) => [p.id, p.name]));
+      const ics = buildICS(st.tasks, { projectName: (id) => names.get(id) || '' });
+      if (!ics.includes('BEGIN:VEVENT')) { toast('کار بازِ دارای موعدی برای خروجی نیست', 'warn'); return; }
+      download(`roozaneh-calendar-${stamp()}.ics`, ics, 'text/calendar;charset=utf-8');
+    },
     'set:import': () => {
       const el = document.getElementById('importFile');
       if (el) el.click();

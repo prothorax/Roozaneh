@@ -688,6 +688,20 @@ export function deleteTask(id) {
   });
 }
 
+/* بازگرداندن کار (یا کارهای) حذف‌شده؛ tombstone محلی برداشته می‌شود تا ادغام آن را دوباره حذف نکند */
+export function restoreTasks(list) {
+  const items = (Array.isArray(list) ? list : [list]).filter((t) => t && t.id);
+  if (!items.length) return;
+  mutate((s) => {
+    const have = new Set(s.tasks.map((t) => t.id));
+    items.forEach((t) => {
+      if (have.has(t.id)) return;
+      s.tasks.unshift({ ...t });
+      if (s.tombstones && s.tombstones.tasks) delete s.tombstones.tasks[t.id];
+    });
+  });
+}
+
 export function nextRepeatDate(iso, repeat) {
   if (!iso) return '';
   if (repeat === 'daily') return addDays(iso, 1);
