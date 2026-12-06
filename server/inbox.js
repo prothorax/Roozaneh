@@ -19,6 +19,15 @@ export function cleanNotification(input = {}) {
 }
 
 /* یک اعلان می‌سازد و (در صورت خواستن) به دستگاه‌های کاربر می‌فرستد. */
+const PUSH_BATCH = 20;
+
+/* اعلان همگانی را دسته‌دسته می‌فرستد تا با هزاران حساب، همهٔ درخواست‌ها هم‌زمان باز نشوند */
+async function pushInBatches(userIds, payload) {
+  for (let i = 0; i < userIds.length; i += PUSH_BATCH) {
+    await Promise.all(userIds.slice(i, i + PUSH_BATCH).map((id) => notifyUser(id, payload).catch(() => 0)));
+  }
+}
+
 export async function createNotification({
   userId = null,
   audience = 'user',
@@ -57,7 +66,7 @@ export async function createNotification({
     try {
       if (isBroadcast) {
         const users = await pool.query('select id from users where active = true limit 5000');
-        users.rows.forEach((row) => { notifyUser(row.id, payload).catch(() => {}); });
+        pushInBatches(users.rows.map((row) => row.id), payload).catch(() => {});
       } else {
         notifyUser(target, payload).catch(() => {});
       }

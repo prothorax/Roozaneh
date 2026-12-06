@@ -37,10 +37,32 @@ export function sanitizeDoc(input) {
   return doc;
 }
 
+/* جدول یادآوری‌ها از روی کارهای باز و دارای remindAt ساخته می‌شود تا زمان‌بند فقط همین ردیف‌ها را بخواند */
+async function syncTaskReminders(client, userId, tasks) {
+  const byKey = new Map();
+  (Array.isArray(tasks) ? tasks : []).forEach((task) => {
+    if (!task || typeof task.id !== 'string' || !task.id || task.status === 'done') return;
+    const at = Math.floor(Number(task.remindAt));
+    if (!Number.isSafeInteger(at) || at <= 0) return;
+    byKey.set(`${task.id}|${at}`, { id: task.id, at, title: String(task.title || '').slice(0, 500) });
+  });
+  await client.query('delete from task_reminders where user_id = $1', [userId]);
+  const rows = [...byKey.values()];
+  if (!rows.length) return;
+  await client.query(
+    `insert into task_reminders (user_id, task_id, remind_at, title)
+     select $1::text, x.id, x.at, x.title from unnest($2::text[], $3::bigint[], $4::text[]) as x(id, at, title)`,
+    [userId, rows.map((r) => r.id), rows.map((r) => r.at), rows.map((r) => r.title)],
+  );
+}
+
 router.get('/sync', requireAuth, requireAccess, asyncRoute(async (req, res) => {
   const result = await pool.query('select doc, version from user_data where user_id = $1', [req.user.id]);
   if (!result.rows.length) return res.json({ doc: emptyDoc(), version: 0 });
-  res.json({ doc: result.rows[0].doc, version: result.rows[0].version });
+  const { doc, version } = result.rows[0];
+  // اگر دستگاه همان نسخه را دارد، سند دوباره فرستاده نمی‌شود (برای همگام‌سازی دوره‌ای)
+  if (req.query.v !== undefined && Number(req.query.v) === version) return res.json({ version, unchanged: true });
+  res.json({ doc, version });
 }));
 
 router.put('/sync', requireAuth, requireAccess, asyncRoute(async (req, res) => {
@@ -64,6 +86,7 @@ router.put('/sync', requireAuth, requireAccess, asyncRoute(async (req, res) => {
        on conflict (user_id) do update set doc = excluded.doc, version = excluded.version, updated_at = now()`,
       [req.user.id, JSON.stringify(merged), version],
     );
+    await syncTaskReminders(client, req.user.id, merged.tasks);
     await client.query('commit');
     res.json({ doc: merged, version });
   } catch (error) {

@@ -148,6 +148,14 @@ test('جریان کامل API', { skip: DATABASE_URL ? false : 'DATABASE_URL ل�
       assert.equal(get.data.doc.tasks[0].title, 'کار نخست');
     });
 
+    await t.test('با نسخهٔ فعلی، سند دوباره فرستاده نمی‌شود', async () => {
+      const current = await admin.call('GET', '/api/sync');
+      const same = await admin.call('GET', `/api/sync?v=${current.data.version}`);
+      assert.equal(same.status, 200);
+      assert.equal(same.data.unchanged, true);
+      assert.equal(same.data.doc, undefined);
+    });
+
     await t.test('ادغام سرور نسخهٔ قدیمی را جایگزین نمی‌کند', async () => {
       const stale = {
         version: 1,

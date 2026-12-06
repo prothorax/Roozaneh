@@ -5,18 +5,11 @@ import { createNotification } from './inbox.js';
 const WINDOW_MS = 15 * 60 * 1000;
 let running = false;
 
+/* جدول task_reminders (با ایندکس روی remind_at) فقط کارهای باز را دارد؛ دیگر هیچ سندی اسکن نمی‌شود */
 const DUE_REMINDERS = `
-  select d.user_id as user_id,
-         t->>'id' as task_id,
-         (t->>'remindAt')::bigint as remind_at,
-         coalesce(t->>'title', 'یادآوری') as title
-  from user_data d
-  cross join lateral jsonb_array_elements(
-    case when jsonb_typeof(d.doc->'tasks') = 'array' then d.doc->'tasks' else '[]'::jsonb end
-  ) as t
-  where (t->>'remindAt') ~ '^[0-9]{12,16}$'
-    and (t->>'remindAt')::bigint between $1 and $2
-    and coalesce(t->>'status', '') <> 'done'
+  select user_id, task_id, remind_at, title
+  from task_reminders
+  where remind_at between $1 and $2
   limit 300
 `;
 
@@ -38,7 +31,7 @@ async function tick() {
         kind: 'reminder',
         level: 'info',
         title: 'یادآوری کار',
-        body: row.title,
+        body: row.title || 'یادآوری',
         url: '/#/tasks',
       }).catch(() => {});
     }

@@ -579,7 +579,7 @@ export async function pullRemote() {
   if (!accountId || !remoteReady || !remoteSync || typeof remoteSync.load !== 'function') return false;
   const id = accountId;
   try {
-    const remote = await remoteSync.load();
+    const remote = await remoteSync.load({ ifChanged: true });
     if (accountId !== id) return false;
     if (!remote || !remote.state) return false;
     const merged = mergeDoc(state, remote.state);

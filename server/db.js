@@ -174,6 +174,15 @@ create table if not exists reminder_log (
   primary key (user_id, task_id, remind_at)
 );
 
+create table if not exists task_reminders (
+  user_id text not null references users(id) on delete cascade,
+  task_id text not null,
+  remind_at bigint not null,
+  title text not null default '',
+  primary key (user_id, task_id, remind_at)
+);
+create index if not exists task_reminders_at_idx on task_reminders(remind_at);
+
 create table if not exists notifications (
   id text primary key,
   user_id text references users(id) on delete cascade,
@@ -189,6 +198,7 @@ create table if not exists notifications (
 );
 create index if not exists notifications_created_idx on notifications(created_at desc);
 create index if not exists notifications_user_idx on notifications(user_id);
+create index if not exists notifications_audience_idx on notifications(audience, created_at desc);
 
 create table if not exists notification_reads (
   user_id text not null references users(id) on delete cascade,
@@ -199,6 +209,30 @@ create table if not exists notification_reads (
 create index if not exists notification_reads_notification_idx on notification_reads(notification_id);
 `;
 
+const REMINDER_BACKFILL = 'task_reminders_v1';
+
+/* یک‌بار، یادآوری‌های حساب‌های موجود از سندها به جدول task_reminders منتقل می‌شوند */
+async function backfillTaskReminders() {
+  if (await readServerSetting(REMINDER_BACKFILL, false)) return;
+  await pool.query(`
+    insert into task_reminders (user_id, task_id, remind_at, title)
+    select user_id, task_id, remind_at, title from (
+      select d.user_id,
+             t->>'id' as task_id,
+             case when (t->>'remindAt') ~ '^[0-9]{12,16}$' then (t->>'remindAt')::bigint end as remind_at,
+             left(coalesce(t->>'title', ''), 500) as title,
+             coalesce(t->>'status', '') as status
+      from user_data d
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(d.doc->'tasks') = 'array' then d.doc->'tasks' else '[]'::jsonb end
+      ) as t
+    ) x
+    where remind_at is not null and status <> 'done' and coalesce(task_id, '') <> ''
+    on conflict do nothing
+  `);
+  await writeServerSetting(REMINDER_BACKFILL, true);
+}
+
 export async function ensureSchema() {
   if (!pool) {
     lastError = 'DATABASE_URL تنظیم نشده است.';
@@ -206,6 +240,7 @@ export async function ensureSchema() {
   }
   try {
     await pool.query(SCHEMA);
+    await backfillTaskReminders();
     await pool.query(
       'insert into app_config (id, data) values (1, $1) on conflict (id) do nothing',
       [JSON.stringify(DEFAULT_APP_CONFIG)],

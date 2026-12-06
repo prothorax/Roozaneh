@@ -157,7 +157,7 @@ router.post('/admin/appearance', requireAdmin, asyncRoute(async (req, res) => {
      set doc = jsonb_set(
        jsonb_set(doc, '{settings}', coalesce(doc->'settings', '{}'::jsonb) || $1::jsonb),
        '{settingsUpdatedAt}', to_jsonb($2::bigint)
-     )`,
+     ), version = version + 1, updated_at = now()`,
     [patch, Date.now()],
   );
   res.json({ updated: result.rowCount || 0 });
