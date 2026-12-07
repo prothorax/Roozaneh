@@ -6,13 +6,20 @@ import { newId } from './security.js';
 export const NOTIFICATION_LEVELS = ['info', 'success', 'warn', 'danger'];
 export const NOTIFICATION_KINDS = ['system', 'admin', 'billing', 'reminder'];
 
+/* لینک اعلان فقط مسیر داخلی برنامه یا نشانی http(s) است؛ javascript: و طرح‌های دیگر پذیرفته نمی‌شوند */
+export function safeUrl(raw) {
+  const value = String(raw || '').trim().slice(0, 300);
+  if (/^\/(?![\/\\])/.test(value) || /^https?:\/\//i.test(value)) return value;
+  return '';
+}
+
 export function cleanNotification(input = {}) {
   const title = String(input.title || '').trim().slice(0, 120);
   if (!title) return null;
   return {
     title,
     body: String(input.body || '').trim().slice(0, 2000),
-    url: String(input.url || '').trim().slice(0, 300),
+    url: safeUrl(input.url),
     level: NOTIFICATION_LEVELS.includes(input.level) ? input.level : 'info',
     kind: NOTIFICATION_KINDS.includes(input.kind) ? input.kind : 'system',
   };

@@ -2,7 +2,7 @@
 import express from 'express';
 import { pool } from '../db.js';
 import { asyncRoute, fail, requireAuth, requireAdmin } from '../http.js';
-import { createNotification, cleanNotification } from '../inbox.js';
+import { createNotification, cleanNotification, safeUrl } from '../inbox.js';
 
 const router = express.Router();
 
@@ -14,7 +14,7 @@ const shape = (row) => ({
   kind: row.kind,
   title: row.title,
   body: row.body,
-  url: row.url,
+  url: safeUrl(row.url),
   level: row.level,
   read: row.read === true,
   createdAt: row.created_at ? new Date(row.created_at).getTime() : 0,

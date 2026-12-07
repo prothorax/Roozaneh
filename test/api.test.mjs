@@ -327,6 +327,8 @@ test('جریان کامل API', { skip: DATABASE_URL ? false : 'DATABASE_URL ل�
     await t.test('فایل‌های سرور از بیرون خوانده نمی‌شوند', async () => {
       const response = await admin.call('GET', '/server/index.js');
       assert.equal(response.status, 404);
+      const encoded = await admin.call('GET', '/%73erver/index.js');
+      assert.equal(encoded.status, 404);
     });
 
     await t.test('خروج نشست را پاک می‌کند', async () => {

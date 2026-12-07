@@ -21,7 +21,8 @@ const PORT = Number(process.env.PORT) || 8080;
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+// پشت nginx یا پلتفرم میزبان: 1؛ اگر پورت مستقیم باز است، TRUST_PROXY=0 تا X-Forwarded-For جعلی محدودیت تلاش را دور نزند
+app.set('trust proxy', Number(process.env.TRUST_PROXY || 1));
 app.locals.config = {};
 app.locals.dbReady = false;
 
@@ -114,25 +115,40 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'مسیر پیدا �
 
 /* ---------------- فایل‌های برنامه ---------------- */
 
-const BLOCKED = [
-  /^\/server(\/|$)/,
-  /^\/package(-lock)?\.json$/,
-  /^\/Dockerfile$/,
-  /^\/\./,
-];
-app.use((req, res, next) => {
-  if (BLOCKED.some((pattern) => pattern.test(req.path))) return res.status(404).end();
-  next();
-});
+/* فقط پوشه‌های رابط کاربری و چند فایل مشخص از بیرون خوانده می‌شوند. مسیر پیش از بررسی
+   رمزگشایی می‌شود تا نشانی‌هایی مثل /%73erver/index.js هم گرفته شوند. */
+const PUBLIC_DIRS = new Set(['js', 'assets']);
+const PUBLIC_FILES = new Set(['index.html', 'sw.js', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg']);
 
-app.use(express.static(ROOT, {
+function decodedPath(rawPath) {
+  try { return decodeURIComponent(rawPath); } catch { return null; }
+}
+
+function isPublicPath(decoded) {
+  if (decoded.split('/').includes('..')) return false;
+  const parts = decoded.split('/').filter(Boolean);
+  if (!parts.length) return true;
+  if (parts.length === 1) return PUBLIC_FILES.has(parts[0]);
+  return PUBLIC_DIRS.has(parts[0]);
+}
+
+const staticFiles = express.static(ROOT, {
   index: 'index.html',
   dotfiles: 'ignore',
   setHeaders(res, filePath) {
     if (/\.(js|css|webmanifest)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
     else if (/\.(woff2|png|svg)$/.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=604800');
   },
-}));
+});
+app.use((req, res, next) => {
+  const decoded = decodedPath(req.path);
+  // نشانی بد، فایل‌های پنهان (نام با نقطه) و مسیرهای با بک‌اسلش یا بایت صفر همیشه ۴۰۴ می‌گیرند
+  if (decoded === null || /(^|\/)\./.test(decoded) || /[\\\0]/.test(decoded)) return res.status(404).end();
+  if (isPublicPath(decoded)) return staticFiles(req, res, next);
+  // هر پروندهٔ دیگر (کد سرور، پیکربندی و …) هرگز سرو نمی‌شود
+  if (path.posix.extname(decoded)) return res.status(404).end();
+  return next();
+});
 
 app.get('*', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');

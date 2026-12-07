@@ -17,6 +17,8 @@ const INITIAL_ADMIN_IDENTIFIER = String(process.env.INITIAL_ADMIN_EMAIL || 'mbah
 const SESSION_COOKIE = 'rz_session';
 const SESSION_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/* برای ورود به حساب ناموجود هم رمز بررسی می‌شود تا زمان پاسخ، وجود حساب را لو ندهد */
+const DUMMY_HASH = hashPassword(createToken());
 
 function cookieOptions(req) {
   const secure = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
@@ -122,7 +124,9 @@ router.post('/auth/login', asyncRoute(async (req, res) => {
 
   const result = await pool.query('select * from users where identifier = $1', [identifier.value]);
   const user = result.rows[0];
-  if (!user || !verifyPassword(password, user.password_hash)) {
+  // برای حساب ناموجود هم رمز بررسی می‌شود تا زمان پاسخ، وجود حساب را لو ندهد
+  const valid = user ? verifyPassword(password, user.password_hash) : (verifyPassword(password, DUMMY_HASH), false);
+  if (!valid) {
     return fail(res, 401, 'ایمیل یا شماره یا رمز عبور نادرست است.');
   }
   if (user.active === false) return fail(res, 403, 'این حساب غیرفعال شده است؛ با مدیر برنامه تماس بگیرید.');

@@ -101,16 +101,28 @@ router.get('/push/key', (req, res) => {
   res.json({ key: publicKey() || '' });
 });
 
+/* نشانی Push باید https و نام دامنه باشد؛ وگرنه سرور به هر نشانی دلخواه (مثلاً شبکهٔ داخلی) درخواست می‌فرستد */
+function isPushEndpoint(value) {
+  if (!value || value.length > 1000) return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== 'https:' || url.username || url.password) return false;
+  const host = url.hostname;
+  if (!host.includes('.') || host.startsWith('[') || /^[\d.]+$/.test(host) || host.endsWith('.local')) return false;
+  return true;
+}
+
 router.post('/push/subscribe', requireAuth, asyncRoute(async (req, res) => {
   const subscription = (req.body || {}).subscription;
-  if (!subscription || typeof subscription.endpoint !== 'string' || !subscription.keys) {
+  const endpoint = subscription && typeof subscription.endpoint === 'string' ? subscription.endpoint.trim() : '';
+  if (!isPushEndpoint(endpoint) || !subscription.keys) {
     return fail(res, 400, 'اطلاعات اعلان معتبر نیست.');
   }
   const id = newId('psh');
   await pool.query(
     `insert into push_subscriptions (id, user_id, endpoint, keys) values ($1,$2,$3,$4)
      on conflict (endpoint) do update set user_id = excluded.user_id, keys = excluded.keys`,
-    [id, req.user.id, String(subscription.endpoint).slice(0, 1000), subscription.keys],
+    [id, req.user.id, endpoint, subscription.keys],
   );
   res.status(201).json({ ok: true });
 }));

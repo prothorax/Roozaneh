@@ -298,6 +298,8 @@ set_env_key() {
 
 set_env_key NODE_ENV production "$ENV_FILE"
 set_env_key PORT "$PORT" "$ENV_FILE"
+# با دامنه، nginx پروکسی است و تنها همان معتبر است؛ بدون دامنه پورت مستقیم باز است و نباید به X-Forwarded-For اعتماد شود
+if [ -n "$DOMAIN" ]; then set_env_key TRUST_PROXY 1 "$ENV_FILE"; else set_env_key TRUST_PROXY 0 "$ENV_FILE"; fi
 set_env_key DATABASE_URL "$DB_URL" "$ENV_FILE"
 if [ "$USE_EXTERNAL_DB" = "1" ]; then
   : # تنظیم SSL پایگاه‌دادهٔ بیرونی را به کار خودتان واگذار می‌کنیم
