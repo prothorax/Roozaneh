@@ -56,13 +56,42 @@ async function syncTaskReminders(client, userId, tasks) {
   );
 }
 
+/* کارها در جدول user_tasks نگه داری می‌شوند؛ سند JSON فقط بقیهٔ بخش‌ها را دارد */
+async function loadTasks(client, userId) {
+  const result = await client.query('select data from user_tasks where user_id = $1 order by updated_at_ms desc', [userId]);
+  return result.rows.map((row) => row.data);
+}
+
+async function saveTasks(client, userId, tasks, tombstones) {
+  const kept = (Array.isArray(tasks) ? tasks : []).filter((task) => task && typeof task.id === 'string' && task.id);
+  const ids = kept.map((task) => task.id);
+  await client.query(
+    'delete from user_tasks where user_id = $1 and id <> all($2::text[])',
+    [userId, ids],
+  );
+  if (!kept.length) return;
+  await client.query(
+    `insert into user_tasks (user_id, id, data, updated_at_ms)
+     select $1::text, x.id, x.data, x.ms
+     from unnest($2::text[], $3::jsonb[], $4::bigint[]) as x(id, data, ms)
+     on conflict (user_id, id) do update set data = excluded.data, updated_at_ms = excluded.updated_at_ms`,
+    [
+      userId,
+      ids,
+      kept.map((task) => JSON.stringify(task)),
+      kept.map((task) => Math.min(Math.max(0, Math.floor(Number(task.updatedAt) || 0)), 8640000000000000)),
+    ],
+  );
+}
+
 router.get('/sync', requireAuth, requireAccess, asyncRoute(async (req, res) => {
   const result = await pool.query('select doc, version from user_data where user_id = $1', [req.user.id]);
   if (!result.rows.length) return res.json({ doc: emptyDoc(), version: 0 });
   const { doc, version } = result.rows[0];
   // اگر دستگاه همان نسخه را دارد، سند دوباره فرستاده نمی‌شود (برای همگام‌سازی دوره‌ای)
   if (req.query.v !== undefined && Number(req.query.v) === version) return res.json({ version, unchanged: true });
-  res.json({ doc, version });
+  const tasks = await loadTasks(pool, req.user.id);
+  res.json({ doc: { ...doc, tasks }, version });
 }));
 
 router.put('/sync', requireAuth, requireAccess, asyncRoute(async (req, res) => {
@@ -79,16 +108,20 @@ router.put('/sync', requireAuth, requireAccess, asyncRoute(async (req, res) => {
       'select doc, version from user_data where user_id = $1 for update',
       [req.user.id],
     );
-    const merged = existing.rows.length ? mergeDoc(existing.rows[0].doc, incoming) : incoming;
+    const currentTasks = await loadTasks(client, req.user.id);
+    const base = existing.rows.length ? { ...existing.rows[0].doc, tasks: currentTasks } : null;
+    const merged = base ? mergeDoc(base, incoming) : incoming;
     const version = existing.rows.length ? existing.rows[0].version + 1 : 1;
+    const { tasks, ...docWithoutTasks } = merged;
     await client.query(
       `insert into user_data (user_id, doc, version, updated_at) values ($1,$2,$3, now())
        on conflict (user_id) do update set doc = excluded.doc, version = excluded.version, updated_at = now()`,
-      [req.user.id, JSON.stringify(merged), version],
+      [req.user.id, JSON.stringify(docWithoutTasks), version],
     );
-    await syncTaskReminders(client, req.user.id, merged.tasks);
+    await saveTasks(client, req.user.id, tasks, merged.tombstones);
+    await syncTaskReminders(client, req.user.id, tasks);
     await client.query('commit');
-    res.json({ doc: merged, version });
+    res.json({ doc: { ...docWithoutTasks, tasks }, version });
   } catch (error) {
     await client.query('rollback').catch(() => {});
     throw error;

@@ -174,6 +174,14 @@ create table if not exists reminder_log (
   primary key (user_id, task_id, remind_at)
 );
 
+create table if not exists user_tasks (
+  user_id text not null references users(id) on delete cascade,
+  id text not null,
+  data jsonb not null,
+  updated_at_ms bigint not null default 0,
+  primary key (user_id, id)
+);
+
 create table if not exists task_reminders (
   user_id text not null references users(id) on delete cascade,
   task_id text not null,
@@ -233,6 +241,35 @@ async function backfillTaskReminders() {
   await writeServerSetting(REMINDER_BACKFILL, true);
 }
 
+/* کارها از سند JSON حساب به جدول user_tasks منتقل می‌شوند. اجرای دوباره امن است.
+   سند فقط وقتی پاک‌سازی می‌شود که هر کار دارای شناسه در جدول باشد؛ کاری که شناسه ندارد دست‌نخورده می‌ماند. */
+async function moveTasksToTable() {
+  await pool.query(`
+    insert into user_tasks (user_id, id, data, updated_at_ms)
+    select d.user_id, t->>'id', t,
+           case when (t->>'updatedAt') ~ '^[0-9]{1,16}$' then (t->>'updatedAt')::bigint else 0 end
+    from user_data d
+    cross join lateral jsonb_array_elements(
+      case when jsonb_typeof(d.doc->'tasks') = 'array' then d.doc->'tasks' else '[]'::jsonb end
+    ) as t
+    where coalesce(t->>'id', '') <> ''
+    on conflict (user_id, id) do nothing
+  `);
+  // حذف از سند فقط وقتی که هر کار در جدول همان محتوای سند را دارد؛ هر اختلافی دست‌نخورده می‌ماند
+  await pool.query(`
+    update user_data d set doc = d.doc - 'tasks'
+    where jsonb_typeof(d.doc->'tasks') = 'array'
+      and not exists (
+        select 1 from jsonb_array_elements(d.doc->'tasks') t
+        where coalesce(t->>'id', '') = ''
+           or not exists (
+             select 1 from user_tasks ut
+             where ut.user_id = d.user_id and ut.id = t->>'id' and ut.data = t
+           )
+      )
+  `);
+}
+
 export async function ensureSchema() {
   if (!pool) {
     lastError = 'DATABASE_URL تنظیم نشده است.';
@@ -240,7 +277,9 @@ export async function ensureSchema() {
   }
   try {
     await pool.query(SCHEMA);
+    // یادآوری‌ها باید پیش از انتقال کارها خوانده شوند، چون هر دو از سند قدیمی می‌خوانند
     await backfillTaskReminders();
+    await moveTasksToTable();
     await pool.query(
       'insert into app_config (id, data) values (1, $1) on conflict (id) do nothing',
       [JSON.stringify(DEFAULT_APP_CONFIG)],

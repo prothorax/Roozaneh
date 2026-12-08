@@ -12,3 +12,5 @@ node_modules/
 npm-debug.log*
 coverage/
 dist/
+test-results/
+playwright-report/

@@ -12,7 +12,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     services:
       postgres:
@@ -64,6 +64,25 @@ jobs:
 
       - name: اجرای تست‌ها
         run: npm test
+
+      - name: نصب مرورگر برای تست E2E
+        run: npx playwright install --with-deps chromium
+
+      - name: تست E2E با Playwright
+        run: npm run test:e2e
+
+      - name: تست بار با ۱۰۰۰ حساب
+        run: npm run loadtest
+        env:
+          LOAD_USERS: "1000"
+
+      - name: گزارش Playwright در صورت خطا
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          if-no-files-found: ignore
 
       - name: نمایش لاگ در صورت خطا
         if: failure()
