@@ -174,6 +174,7 @@ async function housekeeping() {
     await pool.query("delete from notifications where created_at < now() - interval '180 days'");
     await pool.query("delete from reminder_log where sent_at < now() - interval '120 days'");
     await pool.query('delete from task_reminders where remind_at < $1', [Date.now() - 24 * 60 * 60 * 1000]);
+    await pool.query('delete from auth_attempts where window_start_ms < $1', [Date.now() - 60 * 60 * 1000]);
   } catch (error) {
     console.warn('پاکسازی دوره‌ای ناموفق بود:', error.message);
   }

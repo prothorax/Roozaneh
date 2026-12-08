@@ -345,3 +345,36 @@ test('جریان کامل API', { skip: DATABASE_URL ? false : 'DATABASE_URL ل�
     throw error;
   }
 });
+
+/* محدودیت تلاش ورود باید پس از ری‌استارت سرور هم ادامه یابد؛ نسخهٔ حافظه‌ای این را تضمین نمی‌کرد */
+test('محدودیت تلاش ورود با ری‌استارت ریست نمی‌شود', { skip: DATABASE_URL ? false : 'DATABASE_URL لازم است' }, async (t) => {
+  const pool = new Pool({ connectionString: DATABASE_URL, ssl: false });
+  const logs = [];
+  let child = null;
+  const probe = `login-probe-${Date.now().toString(36)}@example.com`;
+  // محدودیت بر پایهٔ نشانی IP است؛ کلید همهٔ تست‌های محلی یکی است، پس پیش از شروع پاک می‌شود
+  const key = 'login:127.0.0.1';
+  await pool.query('delete from auth_attempts where key = $1', [key]);
+  t.after(async () => {
+    if (child) child.kill('SIGKILL');
+    await pool.query('delete from auth_attempts where key = $1', [key]).catch(() => {});
+    await pool.end().catch(() => {});
+  });
+
+  child = await startServer(logs);
+  const client = makeClient();
+  // حساب ساخته نمی‌شود: فقط تلاش‌های ناموفق شمرده می‌شوند
+  for (let i = 0; i < 12; i += 1) {
+    await client.call('POST', '/api/auth/login', { identifier: probe, password: 'WrongPass!234' });
+  }
+  const blocked = await client.call('POST', '/api/auth/login', { identifier: probe, password: 'WrongPass!234' });
+  assert.equal(blocked.status, 429);
+
+  child.kill('SIGTERM');
+  await new Promise((resolve) => child.once('exit', resolve));
+  child = await startServer(logs);
+
+  const afterRestart = await client.call('POST', '/api/auth/login', { identifier: probe, password: 'WrongPass!234' });
+  assert.equal(afterRestart.status, 429, 'شمارش تلاش‌ها باید پس از ری‌استارت باقی بماند');
+});
+

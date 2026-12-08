@@ -21,8 +21,12 @@ test.describe.serial('مسیرهای اصلی', () => {
 
   test('ثبت‌نام و ورود به برنامه', async () => {
     await page.goto('/');
-    await page.locator('button[data-mode="signup"]').click();
+    // صفحهٔ ورود پس از اتصال به سرور ساخته می‌شود؛ پیش از کلیک منتظر آماده شدنش می‌مانیم
+    const signupLink = page.locator('button[data-mode="signup"]');
+    await expect(signupLink).toBeVisible();
+    await signupLink.click();
     const form = page.locator('form[data-form="signup"]');
+    await expect(form).toBeVisible();
     await form.locator('input[name="full_name"]').fill('کاربر آزمایشی');
     await form.locator('input[name="identifier"]').fill(EMAIL);
     await form.locator('input[name="password"]').fill(PASSWORD);

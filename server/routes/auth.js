@@ -78,7 +78,7 @@ router.post('/auth/register', asyncRoute(async (req, res) => {
   if (config.registrationEnabled === false && total > 0) {
     return fail(res, 403, 'ثبت‌نام کاربران جدید بسته است؛ از مدیر برنامه بخواهید حساب بسازد.');
   }
-  if (tooManyAttempts(`register:${req.ip}`, 10)) {
+  if (await tooManyAttempts(pool, `register:${req.ip}`, 10)) {
     return fail(res, 429, 'تلاش‌های ثبت‌نام بیش از حد بود؛ چند دقیقه بعد دوباره تلاش کنید.');
   }
   const body = req.body || {};
@@ -106,7 +106,7 @@ router.post('/auth/register', asyncRoute(async (req, res) => {
     if (String(error.code) === '23505') return fail(res, 409, 'با این ایمیل یا شماره قبلاً حساب ساخته شده است.');
     throw error;
   }
-  clearAttempts(`login:${req.ip}`);
+  await clearAttempts(pool, `login:${req.ip}`);
   await startSession(req, res, id);
   const created = await pool.query('select * from users where id = $1', [id]);
   res.status(201).json({ user: serializeUser(created.rows[0]), billing: billingSummary(created.rows[0], config) });
@@ -114,7 +114,7 @@ router.post('/auth/register', asyncRoute(async (req, res) => {
 
 router.post('/auth/login', asyncRoute(async (req, res) => {
   const config = req.app.locals.config || {};
-  if (tooManyAttempts(`login:${req.ip}`)) {
+  if (await tooManyAttempts(pool, `login:${req.ip}`)) {
     return fail(res, 429, 'تلاش‌های ورود بیش از حد بود؛ چند دقیقه بعد دوباره تلاش کنید.');
   }
   const identifier = normalizeIdentifier((req.body || {}).identifier);
@@ -130,7 +130,7 @@ router.post('/auth/login', asyncRoute(async (req, res) => {
     return fail(res, 401, 'ایمیل یا شماره یا رمز عبور نادرست است.');
   }
   if (user.active === false) return fail(res, 403, 'این حساب غیرفعال شده است؛ با مدیر برنامه تماس بگیرید.');
-  clearAttempts(`login:${req.ip}`);
+  await clearAttempts(pool, `login:${req.ip}`);
   await startSession(req, res, user.id);
   res.json({ user: serializeUser(user), billing: billingSummary(user, config) });
 }));

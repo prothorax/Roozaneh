@@ -88,27 +88,23 @@ export function normalizeIdentifier(raw) {
   return { kind: 'phone', value: phone };
 }
 
-/* محدودیت سادهٔ تلاش ورود در حافظه؛ برای یک نمونهٔ سرور کافی است */
-const attempts = new Map();
-
-export function tooManyAttempts(key, limit = 12, windowMs = 10 * 60 * 1000) {
+/* محدودیت تلاش ورود و ثبت‌نام: شمارش در جدول auth_attempts نگه داری می‌شود تا با ری‌استارت یا
+   چند نمونهٔ سرور ریست نشود. هر کلید در یک پنجرهٔ زمانی ثابت شمرده می‌شود. */
+export async function tooManyAttempts(pool, key, limit = 12, windowMs = 10 * 60 * 1000) {
   const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || now - entry.start > windowMs) {
-    attempts.set(key, { count: 1, start: now });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > limit;
+  const result = await pool.query(
+    `insert into auth_attempts (key, count, window_start_ms)
+     values ($1, 1, $2)
+     on conflict (key) do update set
+       count = case when auth_attempts.window_start_ms < $3 then 1 else auth_attempts.count + 1 end,
+       window_start_ms = case when auth_attempts.window_start_ms < $3 then $2 else auth_attempts.window_start_ms end
+     returning count`,
+    [key, now, now - windowMs],
+  );
+  return result.rows[0].count > limit;
 }
 
-export function clearAttempts(key) {
-  attempts.delete(key);
+export async function clearAttempts(pool, key) {
+  await pool.query('delete from auth_attempts where key = $1', [key]);
 }
 
-setInterval(() => {
-  const now = Date.now();
-  attempts.forEach((entry, key) => {
-    if (now - entry.start > 30 * 60 * 1000) attempts.delete(key);
-  });
-}, 10 * 60 * 1000).unref?.();

@@ -191,6 +191,13 @@ create table if not exists task_reminders (
 );
 create index if not exists task_reminders_at_idx on task_reminders(remind_at);
 
+create table if not exists auth_attempts (
+  key text primary key,
+  count integer not null default 0,
+  window_start_ms bigint not null default 0
+);
+create index if not exists auth_attempts_window_idx on auth_attempts(window_start_ms);
+
 create table if not exists notifications (
   id text primary key,
   user_id text references users(id) on delete cascade,
