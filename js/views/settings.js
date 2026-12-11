@@ -3,11 +3,11 @@ import { esc, toFa } from '../util.js';
 import { icon, confirmDialog, toast, progress, applyTheme, openModal } from '../ui.js';
 import {
   getState, updateSettings, exportJSON, exportCSV, importJSON, backupSummary,
-  resetAll, clearAll, MAX_BACKUP_BYTES, REMINDER_OFFSETS,
+  resetAll, clearAll, MAX_BACKUP_BYTES, REMINDER_OFFSETS, deleteAccountStorage,
 } from '../store.js';
 import { openProjectModal } from '../forms.js';
 import { buildICS } from '../ics.js';
-import { updateProfileName, changePassword, getSession } from '../auth.js';
+import { updateProfileName, changePassword, getSession, signOutOtherDevices, deleteAccount } from '../auth.js';
 import { subscriptionSummary, currentAccess } from '../subscriptions.js';
 import {
   notificationPermission, enableNotifications, disableNotifications,
@@ -85,7 +85,9 @@ function accountHTML(profile) {
       <div class="row wrap">
         <button class="btn primary" type="button" data-act="account:saveProfile">ذخیرهٔ نام</button>
         <button class="btn ghost" type="button" data-act="account:changePassword">تغییر رمز عبور</button>
+        <button class="btn ghost" type="button" data-act="account:signOutOthers">خروج از سایر دستگاه‌ها</button>
         <button class="btn ghost" type="button" data-act="app:signout">خروج از حساب</button>
+        <button class="btn danger" type="button" data-act="account:delete">حذف حساب</button>
       </div>
       <p class="small muted">اطلاعات شما روی سرور ذخیره می‌شود؛ با هر دستگاه دیگری هم وارد شوید همان کارها و عادت‌ها را می‌بینید.</p>
     </div>
@@ -370,6 +372,42 @@ export const settings = {
         window.dispatchEvent(new CustomEvent('roozaneh:profile-updated', { detail: profile }));
         toast('نام حساب ذخیره شد');
       } catch (error) { toast(error.message, 'error', 5000); }
+    },
+    'account:signOutOthers': async () => {
+      if (!await confirmDialog('همهٔ دستگاه‌های دیگر خارج می‌شوند؛ این دستگاه وارد باقی می‌ماند.', { title: 'خروج از سایر دستگاه‌ها', okLabel: 'خروج', danger: false })) return;
+      try {
+        const count = await signOutOtherDevices();
+        toast(count ? `${toFa(count)} نشست دیگر بسته شد` : 'نشست دیگری برای بستن نبود');
+      } catch (error) { toast(error.message, 'error', 5000); }
+    },
+    'account:delete': () => {
+      openModal({
+        title: 'حذف حساب',
+        body: `<p class="confirm-text">همهٔ کارها، عادت‌ها، یادداشت‌ها و اطلاعات حساب شما برای همیشه پاک می‌شود. این کار برگشت‌پذیر نیست.</p>
+          <label class="field"><span class="field-label">رمز عبور برای تأیید</span><input id="delPassword" type="password" autocomplete="current-password" maxlength="256" dir="ltr"></label>`,
+        footer: `<span class="grow"></span>
+          <button class="btn ghost" data-close type="button">انصراف</button>
+          <button class="btn danger" data-confirm-delete type="button">حذف حساب</button>`,
+        onInit(root, close) {
+          const button = root.querySelector('[data-confirm-delete]');
+          button.addEventListener('click', async () => {
+            const password = root.querySelector('#delPassword').value;
+            if (!password) { toast('رمز عبور را وارد کنید', 'warn'); return; }
+            button.disabled = true;
+            try {
+              const accountId = getSession() ? getSession().id : '';
+              await deleteAccount(password);
+              deleteAccountStorage(accountId);
+              close();
+              toast('حساب شما حذف شد');
+              window.dispatchEvent(new CustomEvent('roozaneh:account-deleted'));
+            } catch (error) {
+              toast(error.message, 'error', 6000);
+              button.disabled = false;
+            }
+          });
+        },
+      });
     },
     'account:changePassword': () => {
       openModal({

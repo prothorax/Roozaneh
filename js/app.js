@@ -363,6 +363,11 @@ window.addEventListener('roozaneh:config-updated', (event) => {
   render();
 });
 
+// پس از حذف حساب، همان مسیر خروج اجرا می‌شود تا داده‌های محلی و نشست پاک شوند
+window.addEventListener('roozaneh:account-deleted', () => {
+  showAuthScreen('حساب شما حذف شد.');
+});
+
 window.addEventListener('roozaneh:sync-status', (event) => {
   syncState = event.detail || 'saved';
   const chip = topbarEl.querySelector('.sync-chip');

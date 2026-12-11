@@ -159,6 +159,16 @@ export async function changePassword({ currentPassword, newPassword }) {
   return true;
 }
 
+export async function signOutOtherDevices() {
+  const res = await api('/auth/sessions/others', { method: 'POST' });
+  return Number(res.signedOut) || 0;
+}
+
+export async function deleteAccount(password) {
+  await api('/auth/delete', { method: 'POST', body: { password } });
+  return true;
+}
+
 /* ---------------- مدیریت حساب‌ها ---------------- */
 
 export async function refreshAccounts() {

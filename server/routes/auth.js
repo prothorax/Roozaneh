@@ -169,5 +169,32 @@ router.post('/auth/password', requireAuth, asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 
-export { SESSION_COOKIE, SESSION_DAYS, cookieOptions, PASSWORD_MIN_LENGTH };
+/* خروج از همهٔ دستگاه‌های دیگر؛ نشست همین دستگاه باقی می‌ماند */
+router.post('/auth/sessions/others', requireAuth, asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    'delete from sessions where user_id = $1 and token_hash <> $2',
+    [req.user.id, req.sessionHash || ''],
+  );
+  res.json({ ok: true, signedOut: result.rowCount || 0 });
+}));
+
+/* حذف حساب و همهٔ داده‌های آن. برای جلوگیری از حذف با نشست سرقت‌شده، رمز فعلی لازم است. */
+router.post('/auth/delete', requireAuth, asyncRoute(async (req, res) => {
+  const password = String((req.body || {}).password || '');
+  const result = await pool.query('select * from users where id = $1', [req.user.id]);
+  const user = result.rows[0];
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    return fail(res, 400, 'رمز عبور نادرست است؛ حساب حذف نشد.');
+  }
+  if (user.role === 'admin') {
+    const admins = await pool.query("select count(*)::int as total from users where role = 'admin' and active = true");
+    if (admins.rows[0].total <= 1) {
+      return fail(res, 400, 'تنها مدیر فعال نمی‌تواند حساب خود را حذف کند؛ ابتدا مدیر دیگری تعیین کنید.');
+    }
+  }
+  await pool.query('delete from users where id = $1', [user.id]);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.json({ ok: true });
+}));
+
 export default router;
