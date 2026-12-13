@@ -356,6 +356,14 @@ svg { display: block; }
 
 /* ---------- کارها ---------- */
 
+.task-header, .task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.task-header { justify-content: space-between; }
+.task-actions { min-width: 0; max-width: 100%; }
+.task-title-button { align-self: flex-start; max-width: 100%; padding: 0; text-align: start; background: none; border: 0; cursor: pointer; color: inherit; }
+.task-title-button:hover { text-decoration: underline; }
+.task.done .task-title-button:hover { text-decoration: line-through underline; }
+.tmeta .chip { max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.tmeta .chip > :is(i,svg) { flex: none; }
 .task-list { display: flex; flex-direction: column; gap: 6px; }
 
 .task {
@@ -872,7 +880,6 @@ body.modal-open { overflow: hidden; }
 /* ---------- انتخاب گروهی و الگوها ---------- */
 
 .bulk-bar {
-  position: sticky; top: 8px; z-index: 30;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   padding: 10px 12px;
   background: var(--surface);
@@ -1507,7 +1514,80 @@ input[type='time'] {
   box-shadow: 0 0 0 2px var(--bg-soft);
 }
 
+/* ---------- چیدمان کنترل‌ها و نمایش در عرض کم ---------- */
 @media (max-width: 720px) {
   .notif { padding: 11px 12px; }
   .notif-head { flex-wrap: wrap; }
 }
+.task-search-line { display: flex; align-items: center; gap: 8px; flex: 1 1 230px; min-width: 0; }
+.task-search-line .grow, .quick-add input, .field { min-width: 0; }
+.task-filters > select, .bulk-bar select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.bulk-bar select { flex: 0 1 auto; }
+.cal-head { flex: 1 1 240px; min-width: 0; flex-wrap: wrap; }
+.cal-week, .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-cell { min-width: 0; text-align: start; }
+.cal-day { gap: 2px; }
+.cal-habit-dots { color: var(--accent); font-size: 10px; }
+.quiet-time-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(248px, 100%); }
+.field input[type='time'] { width: 100%; min-width: 0; min-height: 44px; padding: 8px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface-2); }
+.modal-foot, .tpl-row, .card-head, .card-actions, .card-foot, .hero-actions, .kcard-foot, .receipt-row { flex-wrap: wrap; }
+.tpl-row > .grow { flex-basis: 120px; }
+.tpl-row > .grow, .view .grow, .note-body, .project-desc, .notif-body, .app-announcement, .toast, .set-label { overflow-wrap: anywhere; }
+.toast { max-width: min(420px, 100%); }
+button.palette-item { width: 100%; text-align: start; border: 0; background: transparent; }
+button.palette-item:hover, button.palette-item.active { background: var(--surface-2); }
+:is(button, a[href], input, select, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle input:focus-visible + .track, .swatch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+.field-error { color: var(--danger); font-size: calc(12.5px * var(--font-scale, 1)); }
+
+@media (max-width: 920px) {
+  .bulk-bar { position: static; }
+  .task-search-line { flex-basis: 100%; }
+  .task-filters > select { flex: 1 1 88px; max-width: 100%; }
+  .sidebar { padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); }
+  .topbar { padding-top: calc(10px + env(safe-area-inset-top)); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+  .view { padding-left: max(13px, env(safe-area-inset-left)); padding-right: max(13px, env(safe-area-inset-right)); }
+  html { scroll-padding-top: calc(88px + env(safe-area-inset-top)); scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .modal:not(.bottom-sheet) { max-height: calc(100dvh - 30px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); margin: 0; }
+  .modal-head, .modal-foot { flex-shrink: 0; }
+  .modal .modal-body { max-height: none; scroll-padding-block: 12px; }
+  .modal-backdrop:not(.bottom-sheet-backdrop) { padding-top: calc(12px + env(safe-area-inset-top)); }
+  #toast-root { bottom: calc(70px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 560px) {
+  .task-header { align-items: stretch; flex-direction: column; }
+  .task-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-actions > .primary { grid-column: 1 / -1; }
+  .task-actions .btn, .bulk-bar .btn, .modal-foot .btn { white-space: normal; }
+  .task-actions .btn, .bulk-bar :is(.btn,select), .modal .btn, .topbar-actions .btn, .quick-add :is(input,button) { min-height: 44px; }
+  .task-search-line .icon-btn, .quick-add button, .topbar-actions .icon-btn, .topbar-actions .btn.primary, .modal-head .icon-btn, .cal-head .icon-btn { width: 44px; height: 44px; }
+  .task-search-line input, .quick-add input, .task-filters > select, .modal-body input:not([type='radio'], [type='checkbox'], [type='hidden'], [type='file']), .modal-body textarea { font-size: max(16px, calc(14px * var(--font-scale, 1))); }
+  .quick-add button { padding: 0; flex: 0 0 44px; }
+  .task-filters > select { min-height: 44px; }
+  .search-box input { min-height: 44px; }
+  .task .tcheck { width: 44px; height: 44px; flex-basis: 44px; margin-top: 0; }
+  .task-title-button { min-width: 44px; min-height: 44px; }
+  .topbar { flex-wrap: wrap; gap: 4px 8px; }
+  .topbar-title:has(.topbar-sub) { flex: 1 0 100%; }
+  .topbar-actions { width: 100%; flex-wrap: wrap; gap: 6px; }
+  .topbar-actions.no-date { flex: 1 1 auto; }
+  .topbar-actions.no-date .icon-btn { flex: 1 1 44px; }
+  .topbar-actions.no-date .btn.primary { flex: 0 0 44px; }
+  .topbar-actions .sync-chip { min-height: 44px; }
+  .cal-grid, .cal-week { gap: 3px; }
+  .cal-cell { padding: 4px 1px; }
+  .cal-day { flex-direction: column; align-items: center; }
+  .cal-more { display: none; }
+  .cal-habit-dots { font-size: 7px; letter-spacing: 0; }
+  .set-row { flex-wrap: wrap; }
+  .set-row > .set-label { flex: 1 1 100px; }
+  .set-row-controls > .set-label { flex: none; }
+  .modal-foot > .grow:empty { display: none; }
+  .modal-foot > .btn { flex: 1 1 100px; }
+  .hero-actions .btn { white-space: normal; }
+  .timer-controls { flex-wrap: wrap; justify-content: center; }
+  .timer-card .ring { max-width: 100%; }
+  .timer-card .ring > svg { width: 100%; height: 100%; }
+}
+

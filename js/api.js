@@ -1,4 +1,5 @@
 /* ارتباط با سرور برنامه */
+import { isPreview } from './preview.js';
 
 const BASE = '/api';
 
@@ -13,6 +14,7 @@ function defaultMessage(status) {
 }
 
 export async function api(path, { method = 'GET', body, timeout = 25000 } = {}) {
+  if (isPreview) throw new Error('این قابلیت به سرور نیاز دارد و در پیش‌نمایش فعال نیست.');
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeout) : null;
   let response;

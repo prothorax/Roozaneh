@@ -30,6 +30,7 @@ import { notifications } from './views/notifications.js';
 import { settings } from './views/settings.js';
 import { admin } from './views/admin.js';
 import { subscription } from './views/subscription.js';
+import { isPreview, PREVIEW_PROFILE } from './preview.js';
 
 const BASE_VIEWS = [dashboard, tasks, board, projects, calendar, habits, focus, notes, goals, stats, notifications, subscription, settings];
 const LOCKED_VIEWS = [notifications, subscription, settings];
@@ -70,19 +71,14 @@ actions['app:navMore'] = () => {
     title: 'همه بخش‌ها',
     sheet: true,
     body: `<div class="palette-list">
-      ${visibleViews.map((v) => `<div class="palette-item ${v.id === currentId() ? 'on' : ''}" data-goto="${v.id}">
+      ${visibleViews.map((v) => `<a class="palette-item ${v.id === currentId() ? 'on' : ''}" href="#/${v.id}" data-goto="${v.id}"${v.id === currentId() ? ' aria-current="page"' : ''}>
         ${icon(v.icon, 17)}
         <span class="grow">${esc(v.title)}</span>
         ${v.id === currentId() ? '<span class="palette-kind">فعلی</span>' : ''}
-      </div>`).join('')}
+      </a>`).join('')}
     </div>`,
     onInit(root, close) {
-      root.querySelectorAll('[data-goto]').forEach((el) => {
-        el.addEventListener('click', () => {
-          close();
-          location.hash = `#/${el.dataset.goto}`;
-        });
-      });
+      root.querySelectorAll('[data-goto]').forEach((el) => el.addEventListener('click', close));
     },
   });
 };
@@ -136,11 +132,12 @@ actions['app:theme'] = () => {
 
 /* حساب کاربری بدون اشتراک فعال فقط بخش اشتراک و تنظیمات را می‌بیند؛ مدیر قفل نمی‌شود. */
 function accessLocked() {
-  if (!accountProfile) return false;
+  if (isPreview || !accountProfile) return false;
   return !currentAccess().allowed;
 }
 
 function availableViews() {
+  if (isPreview) return BASE_VIEWS.filter((view) => view.id !== 'subscription');
   if (accessLocked()) return LOCKED_VIEWS;
   return accountProfile && accountProfile.role === 'admin' ? VIEWS : BASE_VIEWS;
 }
@@ -193,7 +190,7 @@ function renderSidebar(s, activeId) {
         if (v.id === 'notes' && s.notes.filter((n) => n.pinned).length) badge = `<span class="nav-badge">${toFa(s.notes.filter((n) => n.pinned).length)}</span>`;
         if (v.id === 'notifications' && unreadCount()) badge = `<span class="nav-badge hot">${toFa(unreadCount())}</span>`;
         const extra = FIRST_ON_MOBILE.includes(v.id) || accessLocked() ? '' : 'extra';
-        return `<a class="nav-item ${v.id === activeId ? 'active' : ''} ${extra}" href="#/${v.id}" data-nav="${v.id}">
+        return `<a class="nav-item ${v.id === activeId ? 'active' : ''} ${extra}" href="#/${v.id}" data-nav="${v.id}"${v.id === activeId ? ' aria-current="page"' : ''}>
           <span class="nav-icon">${icon(v.icon, 19)}</span>
           <span class="nav-label">${v.title}</span>
           ${badge}
@@ -212,7 +209,7 @@ function renderSidebar(s, activeId) {
     <div class="side-foot">
       <button class="btn primary block" data-act="app:newtask">${icon('plus', 16)} کار جدید</button>
       <button class="btn ghost block" data-act="app:search">${icon('search', 16)} جست‌وجوی سریع <span class="kbd">⌘K</span></button>
-      <button class="btn ghost block" data-act="app:signout">خروج از حساب</button>
+      ${isPreview ? '' : '<button class="btn ghost block" data-act="app:signout">خروج از حساب</button>'}
     </div>
   `;
 }
@@ -225,12 +222,12 @@ function renderTopbar(s, view) {
       <h1 class="sr-only">${esc(view.title)}</h1>
       ${view.id === 'dashboard' ? '' : `<p class="topbar-sub">${WEEKDAYS[dayOfWeek(today)]}، ${faDate(today)}</p>`}
     </div>
-    <div class="topbar-actions">
-      <button class="chip sync-chip ${syncState}" data-act="app:sync" type="button" aria-label="وضعیت همگام‌سازی">${icon('reset', 13)}${syncLabel()}</button>
+    <div class="topbar-actions${view.id === 'dashboard' ? ' no-date' : ''}">
+      ${isPreview ? '' : `<button class="chip sync-chip ${syncState}" data-act="app:sync" type="button" aria-label="وضعیت همگام‌سازی">${icon('reset', 13)}${syncLabel()}</button>`}
       <a class="icon-btn inbox-btn ${unreadCount() ? 'has-unread' : ''}" data-bell href="#/notifications" aria-label="اعلان‌ها">${icon('inbox', 18)}${unreadCount() ? '<span class="badge-dot" aria-hidden="true"></span>' : ''}</a>
       <button class="icon-btn" data-act="app:search" aria-label="جست‌وجو">${icon('search', 18)}</button>
       <button class="icon-btn" data-act="app:theme" aria-label="تغییر تم">${icon(light ? 'moon' : 'sun', 18)}</button>
-      <button class="btn primary" data-act="app:newtask">${icon('plus', 16)}<span>کار جدید</span></button>
+      <button class="btn primary" data-act="app:newtask" aria-label="کار جدید">${icon('plus', 16)}<span>کار جدید</span></button>
     </div>
   `;
 }
@@ -241,7 +238,7 @@ function render() {
   applyTheme(s.settings);
   const id = currentId();
   const view = byId[id];
-  const context = { profile: accountProfile, config: appConfig };
+  const context = { profile: accountProfile, config: appConfig, preview: isPreview };
 
   renderSidebar(s, id);
   if (accessLocked()) sidebarEl.querySelectorAll('.side-card').forEach((el) => el.remove());
@@ -250,7 +247,7 @@ function render() {
   const notice = String(appConfig.announcement || '').trim();
   announcementEl.hidden = !notice;
   announcementEl.textContent = notice;
-  announcementEl.classList.remove('demo-announcement');
+  announcementEl.classList.toggle('demo-announcement', isPreview);
 
   const activeEl = document.activeElement;
   const keepId = activeEl && viewEl.contains(activeEl) && activeEl.id ? activeEl.id : null;
@@ -319,6 +316,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeModal(); return; }
+  if (!appReady || document.body.classList.contains('modal-open') || accessLocked()) return;
   if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') {
     e.preventDefault();
     openSearch();
@@ -326,7 +324,7 @@ document.addEventListener('keydown', (e) => {
   }
   const el = document.activeElement;
   const typing = el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
-  if (typing || accessLocked()) return;
+  if (typing) return;
   if (String(e.key).toLowerCase() === 'n') {
     e.preventDefault();
     openTaskModal();
@@ -495,6 +493,22 @@ function serverErrorScreen(error) {
 }
 
 async function startApp() {
+  if (isPreview) {
+    appConfig = {
+      ...getAppSettings(),
+      configured: true,
+      announcement: 'پیش‌نمایش با داده‌های نمونه؛ تغییرات فقط در همین مرورگر ذخیره می‌شوند.',
+    };
+    setAppearanceDefaults(appConfig);
+    await connectAccount(PREVIEW_PROFILE.id);
+    accountProfile = PREVIEW_PROFILE;
+    appReady = true;
+    authRoot.hidden = true;
+    appRoot.hidden = false;
+    applyBrand(appConfig);
+    render();
+    return;
+  }
   appRoot.hidden = true;
   authRoot.hidden = false;
   authRoot.innerHTML = '<main class="auth-shell"><section class="auth-card"><p class="small muted" style="text-align:center">در حال اتصال به سرور…</p></section></main>';
@@ -522,13 +536,13 @@ async function startApp() {
 
 /* به‌روزرسانی دوره‌ای: دریافت تغییرهای دستگاه‌های دیگر و تازه‌سازی اشتراک */
 setInterval(() => {
-  if (!appReady || document.visibilityState !== 'visible') return;
+  if (!appReady || isPreview || document.visibilityState !== 'visible') return;
   pullRemote().catch(() => {});
   refreshInbox().catch(() => {});
 }, 60000);
 
 document.addEventListener('visibilitychange', () => {
-  if (!appReady || document.visibilityState !== 'visible') return;
+  if (!appReady || isPreview || document.visibilityState !== 'visible') return;
   pullRemote().catch(() => {});
   refreshInbox().catch(() => {});
   loadSession().then((session) => {

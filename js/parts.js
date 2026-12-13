@@ -22,12 +22,12 @@ export function taskRow(t, opts) {
   const pr = priorityOf(t.priority);
   const blocked = !done && isBlocked(t);
 
-  return `<div class="task prio-${esc(t.priority)} ${done ? 'done' : ''} ${blocked ? 'blocked' : ''} ${select ? 'select-mode' : ''} ${picked ? 'selected' : ''}" data-act="${select ? 'task:select' : 'task:open'}" data-id="${esc(t.id)}">
-    <button class="tcheck ${picked ? 'on' : ''}" data-act="${select ? 'task:select' : 'task:toggle'}" data-id="${esc(t.id)}" aria-label="${select ? (picked ? 'لغو انتخاب' : 'انتخاب') : (done ? 'برگرداندن' : 'انجام شد')}">
+  return `<div class="task prio-${esc(t.priority)} ${done ? 'done' : ''} ${blocked ? 'blocked' : ''} ${select ? 'select-mode' : ''} ${picked ? 'selected' : ''}">
+    <button class="tcheck ${picked ? 'on' : ''}" type="button" data-act="${select ? 'task:select' : 'task:toggle'}" data-id="${esc(t.id)}" aria-label="${select ? 'انتخاب کار' : 'علامت‌گذاری به‌عنوان انجام‌شده'}: ${esc(t.title)}" aria-pressed="${select ? picked : done}">
       ${select ? (picked ? icon('check', 13) : '') : (done ? icon('check', 13) : '')}
     </button>
     <div class="tmain">
-      <div class="ttitle">${esc(t.title)}</div>
+      ${select ? `<div class="ttitle">${esc(t.title)}</div>` : `<button class="ttitle task-title-button" type="button" data-act="task:open" data-id="${esc(t.id)}">${esc(t.title)}</button>`}
       <div class="tmeta">
         <span class="chip" style="color:${esc(pr.color)}">${icon('flag', 11)}${esc(pr.label)}</span>
         ${t.status === 'doing' ? '<span class="chip warn">در حال انجام</span>' : ''}

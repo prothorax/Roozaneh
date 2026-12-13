@@ -1,4 +1,6 @@
-if ('serviceWorker' in navigator) {
+import { isPreview } from './preview.js';
+
+if (!isPreview && 'serviceWorker' in navigator) {
   const serviceWorkerUrl = new URL('../sw.js', import.meta.url).href;
   let reloading = false;
   // اگر نسخهٔ تازهٔ سرویس‌ورکر کنترل صفحه را بگیرد، یک‌بار صفحه تازه می‌شود

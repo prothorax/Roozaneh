@@ -202,31 +202,35 @@ export const tasks = {
     const doneCount = s.tasks.filter((t) => t.status === 'done').length;
 
     return `
-      <div class="row wrap" style="justify-content:space-between;gap:10px">
+      <div class="task-header">
         <div>
           <h2 style="font-size:19px">کارها</h2>
           <p class="small muted">${toFa(openCount)} کار باز • ${toFa(lateCount)} عقب‌افتاده • ${toFa(doneCount)} انجام‌شده</p>
         </div>
-        <div class="row" style="gap:6px">
-          <button class="btn ghost sm" data-act="task:newProject">${icon('folder', 15)} پروژه</button>
-          <button class="btn ghost sm" data-act="task:templates">${icon('layers', 15)} الگوها</button>
-          <button class="btn ghost sm ${selectMode ? 'on' : ''}" data-act="task:selectMode">${icon('checkCircle', 15)} انتخاب</button>
-          <button class="btn ghost sm" data-act="task:clearDone">${icon('trash', 15)} پاک‌سازی</button>
-          <button class="btn primary" data-act="app:newtask">${icon('plus', 16)} کار جدید</button>
+        <div class="task-actions" role="group" aria-label="مدیریت کارها">
+          <button class="btn ghost sm" type="button" data-act="task:newProject">${icon('folder', 15)} پروژه</button>
+          <button class="btn ghost sm" type="button" data-act="task:templates">${icon('layers', 15)} الگوها</button>
+          <button class="btn ghost sm ${selectMode ? 'on' : ''}" type="button" data-act="task:selectMode" aria-pressed="${selectMode}">${icon('checkCircle', 15)} انتخاب</button>
+          <button class="btn ghost sm" type="button" data-act="task:clearDone">${icon('trash', 15)} پاک‌سازی</button>
+          <button class="btn primary" type="button" data-act="app:newtask">${icon('plus', 16)} کار جدید</button>
         </div>
       </div>
 
       <form class="quick-add" id="quickForm">
+        <label class="sr-only" for="quickInput">افزودن سریع کار</label>
         <input id="quickInput" type="text" placeholder="افزودن سریع: ارسال گزارش فردا ساعت ۱۴ !فوری #کار @پروژه" autocomplete="off" value="">
         <button class="btn primary" type="submit" aria-label="افزودن">${icon('plus', 17)}</button>
       </form>
 
-      <div class="filters">
-        <div class="search-box grow">
-          ${icon('search', 16)}
-          <input id="taskSearch" type="text" placeholder="جست‌وجو: گزارش #کار @شخصی !فوری است:امروز" value="${esc(filters.q)}" autocomplete="off">
+      <div class="filters task-filters">
+        <div class="task-search-line">
+          <div class="search-box grow">
+            ${icon('search', 16)}
+            <label class="sr-only" for="taskSearch">جست‌وجوی کارها</label>
+            <input id="taskSearch" type="text" placeholder="جست‌وجو: گزارش #کار @شخصی !فوری است:امروز" value="${esc(filters.q)}" autocomplete="off">
+          </div>
+          <button class="icon-btn sm" data-act="task:searchHelp" type="button" aria-label="راهنمای جست‌وجو" title="راهنمای جست‌وجو">؟</button>
         </div>
-        <button class="icon-btn sm" data-act="task:searchHelp" type="button" aria-label="راهنمای جست‌وجو" title="راهنمای جست‌وجو">?</button>
         <select id="fProject" aria-label="پروژه">
           <option value="all" ${filters.project === 'all' ? 'selected' : ''}>همه پروژه‌ها</option>
           <option value="" ${filters.project === '' ? 'selected' : ''}>بدون پروژه</option>
