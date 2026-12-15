@@ -197,4 +197,8 @@ router.post('/auth/delete', requireAuth, asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* سرور در خواندن نشست به نام کوکی نیاز دارد؛ بدون این خروجی، import در server/index.js شکست می‌خورد
+   و کل برنامه بالا نمی‌آید. */
+export { SESSION_COOKIE, SESSION_DAYS, cookieOptions };
+
 export default router;

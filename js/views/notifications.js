@@ -250,10 +250,10 @@ export const notifications = {
           <h2 style="font-size:19px">اعلان‌ها</h2>
           <p class="small muted">${unread ? `${toFa(unread)} اعلان خوانده‌نشده` : 'همهٔ اعلان‌ها خوانده شده‌اند'}${activities.length ? ` • ${toFa(activities.length)} فعالیت نیازمند توجه` : ''}</p>
         </div>
-        <div class="row" style="gap:6px">
+        ${context.preview ? '' : `<div class="row" style="gap:6px">
           <button class="btn ghost sm" type="button" data-act="notif:refresh">${icon('reset', 15)} تازه‌سازی</button>
           ${unread ? `<button class="btn primary sm" type="button" data-act="notif:readAll">${icon('check', 15)} خواندن همه</button>` : ''}
-        </div>
+        </div>`}
       </div>
 
       <section class="card">

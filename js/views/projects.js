@@ -11,12 +11,12 @@ import { setProjectFilter } from './tasks.js';
 function taskLine(task) {
   const late = task.status !== 'done' && task.due && task.due < todayIso();
   const blocked = task.status !== 'done' && isBlocked(task);
-  return `<div class="project-task ${task.status === 'done' ? 'done' : ''}" data-act="task:open" data-id="${esc(task.id)}">
-    <span class="tcheck sm">${task.status === 'done' ? icon('check', 11) : ''}</span>
+  return `<button type="button" class="project-task ${task.status === 'done' ? 'done' : ''}" data-act="task:open" data-id="${esc(task.id)}">
+    <span class="tcheck sm" aria-hidden="true">${task.status === 'done' ? icon('check', 11) : ''}</span>
     <span class="grow">${esc(task.title)}</span>
     ${blocked ? `<span class="chip danger tiny">مسدود</span>` : ''}
     ${task.due ? `<span class="tiny muted ${late ? 'danger-text' : ''}">${esc(relLabel(task.due))}</span>` : ''}
-  </div>`;
+  </button>`;
 }
 
 function projectBlock(project) {

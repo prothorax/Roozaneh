@@ -1,5 +1,6 @@
 /* مدیریت: کاربران و تنظیمات عمومی برنامه */
 import express from 'express';
+import { readFile } from 'node:fs/promises';
 import { pool } from '../db.js';
 import { asyncRoute, fail, requireAdmin, serializeUser, activeSubscription } from '../http.js';
 import { hashPassword, passwordProblem, normalizeIdentifier, newId } from '../security.js';
@@ -135,6 +136,22 @@ router.patch('/admin/settings', requireAdmin, asyncRoute(async (req, res) => {
   const saved = await writeAppConfig(next);
   req.app.locals.config = saved;
   res.json({ config: saved });
+}));
+
+/* فایل یادداشت تحویل در مخزن نگه داشته می‌شود؛ اگر در نسخهٔ منتشرشده نبود، پاسخ روشن می‌دهیم
+   نه خطای ۵۰۰. */
+router.get('/admin/handover', requireAdmin, asyncRoute(async (_req, res) => {
+  let contents;
+  try {
+    contents = await readFile(new URL('../../HANDOVER.md', import.meta.url), 'utf8');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      return fail(res, 404, 'فایل یادداشت تحویل در این نسخهٔ سرور نیست.');
+    }
+    throw error;
+  }
+  res.setHeader('Content-Disposition', 'attachment; filename="HANDOVER.md"');
+  res.type('text/markdown').send(contents);
 }));
 
 /* اعمال ظاهر پیش‌فرض روی داده‌های همهٔ حساب‌ها */

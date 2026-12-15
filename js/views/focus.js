@@ -187,7 +187,7 @@ export const focus = {
           </div>
 
           <div class="field" style="width:100%;max-width:340px">
-            <span class="field-label">در حال تمرکز روی</span>
+            <label class="field-label" for="focusTask">در حال تمرکز روی</label>
             <div class="select-wrap">
               <select id="focusTask">
                 <option value="">— بدون کار مشخص —</option>

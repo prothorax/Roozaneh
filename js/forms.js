@@ -303,7 +303,7 @@ export function openSearch() {
   const m = openModal({
     title: 'جست‌وجوی سریع',
     wide: true,
-    body: `<input id="paletteInput" class="palette-input" placeholder="کار، یادداشت، عادت، هدف یا پروژه…" autocomplete="off" spellcheck="false">
+    body: `<label class="sr-only" for="paletteInput">جست‌وجوی سریع</label><input id="paletteInput" class="palette-input" placeholder="کار، یادداشت، عادت، هدف یا پروژه…" autocomplete="off" spellcheck="false">
       <div class="palette-list" id="paletteList"></div>
       <p class="form-hint">برای بستن کلید Esc را بزنید</p>`,
   });
@@ -332,11 +332,11 @@ export function openSearch() {
   const draw = (q) => {
     rows = build(q);
     list.innerHTML = rows.length
-      ? rows.map((r, i) => `<div class="palette-item ${i === 0 ? 'active' : ''}" data-go="${esc(r.go)}">
+      ? rows.map((r, i) => `<button class="palette-item ${i === 0 ? 'active' : ''}" type="button" data-go="${esc(r.go)}">
           ${icon(r.icon, 16)}
           <span class="grow">${esc(r.label)}</span>
           <span class="palette-kind">${esc(r.kind)}</span>
-        </div>`).join('')
+        </button>`).join('')
       : '<p class="empty small">نتیجه‌ای پیدا نشد</p>';
   };
 

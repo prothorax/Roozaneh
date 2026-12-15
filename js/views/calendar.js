@@ -48,17 +48,18 @@ export const calendar = {
             ${cells.map((c) => {
               const dayTasks = s.tasks.filter((t) => t.due === c.iso);
               const habitN = s.habits.filter((h) => h.log && h.log[c.iso]).length;
-              return `<div class="cal-cell ${c.inMonth ? '' : 'out'} ${c.isToday ? 'today' : ''} ${sel === c.iso ? 'sel' : ''}"
-                  data-act="cal:select" data-date="${c.iso}"
-                  title="${faDate(c.iso)}${dayTasks.length ? ` — ${toFa(dayTasks.length)} کار` : ''}">
-                <div class="cal-day">
+              const label = `${faDate(c.iso)}${dayTasks.length ? `، ${toFa(dayTasks.length)} کار` : ''}`;
+              return `<button type="button" class="cal-cell ${c.inMonth ? '' : 'out'} ${c.isToday ? 'today' : ''} ${sel === c.iso ? 'sel' : ''}"
+                  id="cal-day-${c.iso}" data-act="cal:select" data-date="${c.iso}"
+                  aria-label="${esc(label)}" aria-pressed="${sel === c.iso}">
+                <span class="cal-day">
                   <span>${toFa(c.jd)}</span>
                   ${dayTasks.length ? `<span class="badge">${toFa(dayTasks.length)}</span>` : ''}
-                </div>
+                </span>
                 ${dayTasks.slice(0, 2).map((t) => `<span class="cal-chip ${t.status === 'done' ? 'done' : ''}" title="${esc(t.title)}">${esc(t.title)}</span>`).join('')}
                 ${dayTasks.length > 2 ? `<span class="cal-more">${toFa(dayTasks.length - 2)} کار دیگر</span>` : ''}
-                ${habitN ? `<span class="tiny" style="color:var(--accent);font-size:10px;letter-spacing:1px">${'●'.repeat(Math.min(habitN, 4))}</span>` : ''}
-              </div>`;
+                ${habitN ? `<span class="tiny cal-habit-dots" aria-hidden="true">${'●'.repeat(Math.min(habitN, 4))}</span>` : ''}
+              </button>`;
             }).join('')}
           </div>
         </div>

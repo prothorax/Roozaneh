@@ -44,15 +44,15 @@ export const notes = {
       ${ordered.length ? `<div class="note-grid">
         ${ordered.map((n) => `<div class="note-card" style="--note-c:${esc(n.color)}" data-act="note:open" data-id="${esc(n.id)}">
           <div class="row">
-            <span class="note-title grow">${esc(n.title)}</span>
+            <button class="note-title grow note-title-button" type="button" data-act="note:open" data-id="${esc(n.id)}">${esc(n.title)}</button>
             ${n.pinned ? `<span class="pin-flag">${icon('pin', 14)}</span>` : ''}
           </div>
           <p class="note-body">${esc(truncate(n.body, 150)) || '<span class="tiny">بدون متن</span>'}</p>
           <div class="note-meta">
             <span>${faDate(isoOf(new Date(n.updatedAt)))}</span>
             <span class="grow"></span>
-            <button class="icon-btn sm plain" data-act="note:pin" data-id="${esc(n.id)}" title="سنجاق">${icon('pin', 14)}</button>
-            <button class="icon-btn sm plain" data-act="note:delete" data-id="${esc(n.id)}" title="حذف">${icon('trash', 14)}</button>
+            <button class="icon-btn sm plain" data-act="note:pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'برداشتن سنجاق' : 'سنجاق'}" title="سنجاق">${icon('pin', 14)}</button>
+            <button class="icon-btn sm plain" data-act="note:delete" data-id="${esc(n.id)}" aria-label="حذف یادداشت" title="حذف">${icon('trash', 14)}</button>
           </div>
         </div>`).join('')}
       </div>` : emptyState('یادداشتی نیست', 'ایده‌ها، فهرست‌ها و نکته‌های مهم را اینجا بنویس', 'note')}

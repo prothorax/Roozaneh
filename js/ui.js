@@ -115,25 +115,34 @@ let activeModal = null;
 
 export function openModal({ title, body, footer = '', wide = false, sheet = false, onInit, onClose }) {
   const root = document.getElementById('modal-root');
-  root.innerHTML = '';
+  activeModal?.close();
+  const returnFocus = document.activeElement;
+  const background = [document.getElementById('app'), document.getElementById('auth-root'), document.getElementById('toast-root')].filter(Boolean);
   const wrap = document.createElement('div');
   wrap.className = `modal-backdrop${sheet ? ' bottom-sheet-backdrop' : ''}`;
   wrap.innerHTML = `
-    <div class="modal ${wide ? 'wide' : ''} ${sheet ? 'bottom-sheet' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title || '')}">
+    <div class="modal ${wide ? 'wide' : ''} ${sheet ? 'bottom-sheet' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <header class="modal-head">
-        <h3>${esc(title || '')}</h3>
+        <h3 id="modal-title">${esc(title || '')}</h3>
         <button class="icon-btn sm plain" data-close type="button" aria-label="بستن">${icon('x', 18)}</button>
       </header>
       <div class="modal-body">${body || ''}</div>
       ${footer ? `<footer class="modal-foot">${footer}</footer>` : ''}
     </div>`;
   root.appendChild(wrap);
+  const dialog = wrap.querySelector('.modal');
+  dialog.tabIndex = -1;
   document.body.classList.add('modal-open');
+  const activeBackground = background.filter((el) => !el.inert);
+  activeBackground.forEach((el) => { el.inert = true; });
 
   const close = () => {
+    if (!wrap.isConnected) return;
     if (activeModal && activeModal.root === wrap) activeModal = null;
-    root.innerHTML = '';
+    wrap.remove();
+    activeBackground.forEach((el) => { el.inert = false; });
     document.body.classList.remove('modal-open');
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     if (typeof onClose === 'function') onClose();
   };
 
@@ -142,6 +151,18 @@ export function openModal({ title, body, footer = '', wide = false, sheet = fals
   });
 
   activeModal = { root: wrap, close };
+  const focusables = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const items = [...dialog.querySelectorAll(focusables)].filter((el) => el.getClientRects().length);
+    const first = items[0];
+    const last = items.at(-1);
+    if (!first || (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) || (!event.shiftKey && document.activeElement === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last || dialog : first || dialog).focus();
+    }
+  });
+  dialog.focus({ preventScroll: true });
   if (typeof onInit === 'function') onInit(wrap, close);
   return activeModal;
 }
@@ -180,7 +201,7 @@ export function confirmDialog(message, { title = 'تأیید', okLabel = 'حذف
 function dateFieldHTML(name, value) {
   return `<div class="dp" data-dp>
     <input type="hidden" name="${esc(name)}" value="${esc(value || '')}">
-    <button type="button" class="dp-face">
+    <button id="f_${esc(name)}" type="button" class="dp-face" aria-expanded="false">
       <span class="dp-val">${value ? esc(faDate(value)) : 'انتخاب تاریخ'}</span>
       ${icon('calendar', 16)}
     </button>
@@ -222,9 +243,15 @@ export function initDatePickers(root) {
         </div>`;
     };
 
-    face.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (panel.hidden) { draw(); panel.hidden = false; } else panel.hidden = true;
+    const setExpanded = (expanded, restoreFocus = false) => {
+      panel.hidden = !expanded;
+      face.setAttribute('aria-expanded', String(expanded));
+      if (restoreFocus) face.focus({ preventScroll: true });
+    };
+    face.addEventListener('click', () => {
+      const expanded = panel.hidden;
+      if (expanded) draw();
+      setExpanded(expanded);
     });
 
     wrap.addEventListener('click', (e) => {
@@ -238,9 +265,9 @@ export function initDatePickers(root) {
         return;
       }
       const day = e.target.closest('[data-day]');
-      if (day && !day.disabled) { setValue(day.dataset.day); panel.hidden = true; return; }
-      if (e.target.closest('[data-dp-today]')) { setValue(todayIso()); panel.hidden = true; return; }
-      if (e.target.closest('[data-dp-clear]')) { setValue(''); panel.hidden = true; }
+      if (day && !day.disabled) { setValue(day.dataset.day); setExpanded(false, true); return; }
+      if (e.target.closest('[data-dp-today]')) { setValue(todayIso()); setExpanded(false, true); return; }
+      if (e.target.closest('[data-dp-clear]')) { setValue(''); setExpanded(false, true); }
     });
   });
 }
@@ -248,6 +275,12 @@ export function initDatePickers(root) {
 function fieldHTML(f) {
   const v = f.value ?? '';
   const id = `f_${f.name}`;
+  /* انواعی که یک کنترل تک دارند برچسب واقعی می‌گیرند؛ گروه‌ها با aria-labelledby معرفی می‌شوند. */
+  const single = !['chips', 'color', 'check'].includes(f.type);
+  const label = single
+    ? `<label class="field-label" for="${id}">${esc(f.label)}</label>`
+    : `<span class="field-label" id="fl_${esc(f.name)}">${esc(f.label)}</span>`;
+  const group = single ? '' : ` role="group" aria-labelledby="fl_${esc(f.name)}"`;
   let control = '';
   switch (f.type) {
     case 'textarea':
@@ -266,18 +299,18 @@ function fieldHTML(f) {
       control = `<input id="${id}" type="number" name="${esc(f.name)}" value="${esc(v)}" ${f.min != null ? `min="${f.min}"` : ''} ${f.max != null ? `max="${f.max}"` : ''} step="${f.step ?? 1}" inputmode="numeric">`;
       break;
     case 'chips':
-      control = `<div class="chips">${(f.options || []).map((o) => `<label class="chip-radio"><input type="radio" name="${esc(f.name)}" value="${esc(o.value)}" ${String(o.value) === String(v) ? 'checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</div>`;
+      control = `<div class="chips"${group}>${(f.options || []).map((o) => `<label class="chip-radio"><input type="radio" name="${esc(f.name)}" value="${esc(o.value)}" ${String(o.value) === String(v) ? 'checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</div>`;
       break;
     case 'color':
-      control = `<div class="swatches">${(f.options || []).map((c) => `<label class="swatch" style="--c:${esc(c)}"><input type="radio" name="${esc(f.name)}" value="${esc(c)}" ${c === v ? 'checked' : ''}><span></span></label>`).join('')}</div>`;
+      control = `<div class="swatches"${group}>${(f.options || []).map((c) => `<label class="swatch" style="--c:${esc(c)}"><input type="radio" name="${esc(f.name)}" value="${esc(c)}" ${c === v ? 'checked' : ''}><span></span></label>`).join('')}</div>`;
       break;
     case 'check':
-      control = `<label class="toggle"><input type="checkbox" name="${esc(f.name)}" ${v ? 'checked' : ''}><span class="track"></span><span class="small muted">${esc(f.text || '')}</span></label>`;
+      control = `<div${group}><label class="toggle"><input type="checkbox" name="${esc(f.name)}" ${v ? 'checked' : ''}><span class="track"></span><span class="small muted">${esc(f.text || '')}</span></label></div>`;
       break;
     default:
       control = `<input id="${id}" type="text" name="${esc(f.name)}" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}" ${f.autofocus ? 'autofocus' : ''}>`;
   }
-  return `<div class="field ${f.full ? 'full' : ''}"><span class="field-label">${esc(f.label)}</span>${control}</div>`;
+  return `<div class="field ${f.full ? 'full' : ''}">${label}${control}</div>`;
 }
 
 export function formModal({ title, fields = [], submitLabel = 'ذخیره', onSubmit, wide = false, extra = '', footerExtra = '', hint = '' }) {

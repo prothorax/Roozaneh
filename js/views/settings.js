@@ -7,6 +7,7 @@ import {
 } from '../store.js';
 import { openProjectModal } from '../forms.js';
 import { buildICS } from '../ics.js';
+import { isPreview } from '../preview.js';
 import { updateProfileName, changePassword, getSession, signOutOtherDevices, deleteAccount } from '../auth.js';
 import { subscriptionSummary, currentAccess } from '../subscriptions.js';
 import {
@@ -122,11 +123,11 @@ function notificationsHTML(s) {
         <div class="set-label"><strong>ساعت سکوت</strong><span>در این بازه اعلانی نمایش داده نمی‌شود</span></div>
         <label class="toggle"><input id="setQuietHours" type="checkbox" ${s.settings.quietHours ? 'checked' : ''}><span class="track"></span><span class="small muted">فعال</span></label>
       </div>
-      <div class="set-row">
+      <div class="set-row set-row-controls">
         <div class="set-label"><strong>بازهٔ ساعت سکوت</strong><span>از ساعت شروع تا ساعت پایان</span></div>
-        <div class="row" style="gap:8px">
-          <div class="field" style="width:120px"><input id="setQuietStart" type="time" dir="ltr" value="${esc(s.settings.quietStart)}"></div>
-          <div class="field" style="width:120px"><input id="setQuietEnd" type="time" dir="ltr" value="${esc(s.settings.quietEnd)}"></div>
+        <div class="quiet-time-fields">
+          <div class="field"><input id="setQuietStart" type="time" dir="ltr" aria-label="آغاز ساعت سکوت" value="${esc(s.settings.quietStart)}"></div>
+          <div class="field"><input id="setQuietEnd" type="time" dir="ltr" aria-label="پایان ساعت سکوت" value="${esc(s.settings.quietEnd)}"></div>
         </div>
       </div>
     </div>
@@ -176,7 +177,7 @@ export const settings = {
   render(s, context = {}) {
     const profile = context.profile || getSession() || null;
     return `
-      ${accountHTML(profile)}
+      ${isPreview ? '' : accountHTML(profile)}
       <div class="row wrap" style="justify-content:space-between;gap:10px">
         <div>
           <h2 style="font-size:19px">تنظیمات</h2>
@@ -185,7 +186,7 @@ export const settings = {
         <span class="chip">نسخه ۲٫۰</span>
       </div>
 
-      ${notificationsHTML(s)}
+      ${isPreview ? '' : notificationsHTML(s)}
 
       <section class="card">
         <div class="card-head"><div class="card-title">${icon('settings', 16)} عمومی</div></div>
@@ -286,14 +287,18 @@ export const settings = {
       <section class="card">
         <div class="card-head"><div class="card-title">${icon('sparkles', 16)} درباره روزانه</div></div>
         <div class="card-body">
-          <div class="row wrap" style="justify-content:space-between;gap:10px">
+          ${isPreview ? '' : `<div class="row wrap" style="justify-content:space-between;gap:10px">
             <div class="set-label"><strong>نصب روی دستگاه</strong><span>برای دسترسی سریع از صفحهٔ اصلی دستگاه</span></div>
             <button class="btn primary sm" data-act="app:install">${icon('download', 15)} نصب برنامه</button>
-          </div>
+          </div>`}
+          ${!isPreview && profile && profile.role === 'admin' ? `<div class="set-row">
+            <div class="set-label"><strong>یادداشت تحویل فنی</strong><span>وضعیت تغییرات و نکته‌های ادامهٔ کار</span></div>
+            <a class="btn ghost sm" href="/api/admin/handover">${icon('download', 15)} دریافت فایل</a>
+          </div>` : ''}
           <p class="small muted" style="line-height:2">
             روزانه یک دستیار کامل برای مدیریت کارهای روزمره است: کارها با زیرکار، وابستگی و یادآوری، پروژه‌ها،
-            برد کانبان، تقویم شمسی، عادت‌ها، تایمر تمرکز، یادداشت‌ها، اهداف و گزارش‌ها. حساب شما روی سرور نگه داشته
-            می‌شود و با هر دستگاهی همگام می‌ماند؛ تغییرها بی‌درنگ ذخیره و در نبود اینترنت روی دستگاه نگه داشته می‌شوند.
+            برد کانبان، تقویم شمسی، عادت‌ها، تایمر تمرکز، یادداشت‌ها، اهداف و گزارش‌ها.
+            ${isPreview ? 'تغییرات پیش‌نمایش فقط در همین مرورگر ذخیره می‌شوند.' : 'حساب شما روی سرور نگه داشته می‌شود و با هر دستگاهی همگام می‌ماند؛ تغییرها بی‌درنگ ذخیره و در نبود اینترنت روی دستگاه نگه داشته می‌شوند.'}
           </p>
           <div class="divider"></div>
           <div class="row wrap" style="gap:10px">

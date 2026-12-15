@@ -688,7 +688,7 @@ select, .select-wrap select {
 .cal-cell.out { opacity: 0.35; }
 .cal-cell.today { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 9%, var(--surface-2)); }
 .cal-cell.sel { box-shadow: inset 0 0 0 1.6px var(--accent); }
-.cal-day { font-size: calc(12.5px * var(--font-scale, 1)); font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+.cal-day { font-size: calc(12.5px * var(--font-scale, 1)); font-weight: 700; display: flex; align-items: center; justify-content: space-between; width: 100%; }
 .cal-cell.today .cal-day { color: var(--accent); }
 .cal-chip {
   font-size: calc(10px * var(--font-scale, 1));
@@ -1523,7 +1523,7 @@ input[type='time'] {
 .task-search-line .grow, .quick-add input, .field { min-width: 0; }
 .task-filters > select, .bulk-bar select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .bulk-bar select { flex: 0 1 auto; }
-.cal-head { flex: 1 1 240px; min-width: 0; flex-wrap: wrap; }
+.cal-head { flex: 1 1 240px; min-width: 0; flex-wrap: wrap; display: flex; align-items: center; gap: 8px; }
 .cal-week, .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .cal-cell { min-width: 0; text-align: start; }
 .cal-day { gap: 2px; }
@@ -1539,6 +1539,21 @@ button.palette-item:hover, button.palette-item.active { background: var(--surfac
 :is(button, a[href], input, select, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .toggle input:focus-visible + .track, .swatch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
 .field-error { color: var(--danger); font-size: calc(12.5px * var(--font-scale, 1)); }
+
+/* کنترل‌هایی که از div/a به button تبدیل شده‌اند: بازنشانی ظاهر پیش‌فرض مرورگر */
+.kcard-title, .note-title-button, .dashboard-note, .project-task, .cal-cell {
+  font-family: inherit; color: inherit;
+}
+.kcard-title, .note-title-button, .dashboard-note {
+  border: 0; background: none; padding: 0;
+  text-align: start; cursor: pointer;
+}
+.note-title-button { align-self: flex-start; max-width: 100%; }
+.note-title-button:hover { text-decoration: underline; }
+.dashboard-note { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 0; border-radius: 9px; }
+.dashboard-note:hover .grow { text-decoration: underline; }
+.project-task { border: 0; width: 100%; text-align: start; }
+.kcard-title { width: 100%; }
 
 @media (max-width: 920px) {
   .bulk-bar { position: static; }

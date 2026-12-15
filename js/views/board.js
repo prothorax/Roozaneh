@@ -11,8 +11,8 @@ function cardHTML(t) {
   const prj = projectOf(t.projectId);
   const pr = priorityOf(t.priority);
   const subs = t.subtasks || [];
-  return `<div class="kcard" draggable="true" data-drag="${esc(t.id)}" data-act="task:open" data-id="${esc(t.id)}">
-    <div class="kcard-title">${esc(t.title)}</div>
+  return `<article class="kcard" draggable="true" data-drag="${esc(t.id)}">
+    <button class="kcard-title task-title-button" type="button" data-act="task:open" data-id="${esc(t.id)}">${esc(t.title)}</button>
     <div class="tmeta">
       ${prj ? `<span class="chip"><i style="background:${esc(prj.color)}"></i>${esc(prj.name)}</span>` : ''}
       ${t.due ? `<span class="chip">${icon('calendar', 11)}${esc(relLabel(t.due))}</span>` : ''}
@@ -24,7 +24,7 @@ function cardHTML(t) {
       <button class="icon-btn sm plain" data-act="board:move" data-id="${esc(t.id)}" data-dir="-1" title="مرحله قبل">${icon('chevronRight', 15)}</button>
       <button class="icon-btn sm plain" data-act="board:move" data-id="${esc(t.id)}" data-dir="1" title="مرحله بعد">${icon('chevronLeft', 15)}</button>
     </div>
-  </div>`;
+  </article>`;
 }
 
 export const board = {

@@ -146,11 +146,11 @@ export const dashboard = {
           </div>
           <div class="card-body">
             ${recentNotes.length
-              ? recentNotes.map((n) => `<div class="row" style="padding:5px 0;cursor:pointer" data-act="note:open" data-id="${esc(n.id)}">
+              ? recentNotes.map((n) => `<button type="button" class="row dashboard-note" data-act="note:open" data-id="${esc(n.id)}">
                   <span class="legend-dot" style="background:${esc(n.color)}"></span>
                   <span class="small grow">${esc(n.title)}</span>
                   ${n.pinned ? `<span class="pin-flag">${icon('pin', 14)}</span>` : ''}
-                </div>`).join('')
+                </button>`).join('')
               : emptyState('یادداشتی نیست', 'ایده‌ها و نکته‌ها را ثبت کن', 'note')}
           </div>
         </section>
