@@ -3,9 +3,8 @@
 ## What was requested
 - Earlier: tighten the tasks views, test them, fix reported problems, commit, and find a way to preview the UI.
 - Earlier: review and improve the whole UI for mobile and desktop while keeping the existing Persian, RTL Daily UI style. No redesign.
-- Now: a heavy test pass so that nothing is broken. "اپ رو ریز فشار تست کن."
-
-Nothing was committed or pushed. All of this is in the working tree for review.
+- Now: a heavy test pass so that nothing is broken. "اپ رو ریز فشار تست کن." The user then allowed
+committing and pushing so CI could run the tests. Commits on `main`: `8063691`, `c591ba8`, `58b558f`.
 
 ## The headline finding
 **The server could not start at all, and CI had been red for two commits.**
@@ -56,13 +55,21 @@ Three files, all picked up by the existing `npm test` glob, all runnable without
 `test/dom-shim.mjs` provides a minimal browser shim so `js/store.js` and the views can load in Node.
 
 ## What is and is not verified
-Verified by reading and tracing: every fix above, and every import path and static reference.
+**CI is green on `58b558f`** (run 49550864597, test job 1m20s): the `npm test` suite (58 tests,
+including the three new files), Playwright E2E (9 tests, all five viewports plus signup/sync/export)
+and the 1000-account load test (40000/40000 tasks stored; p95 30–48ms) all pass.
 
-**Not run.** There is no shell on this device and `publish_preview` failed with `A file could not be
-uploaded (HTTP 403)`. The three new test files were written carefully but have never been executed.
-`npm run test:e2e` (Playwright) and `npm run loadtest` have still never run against this tree. Do not
-describe any of it as passing until CI or a real run says so. Pushing the branch and reading
-`github_checks` is the fastest way to confirm.
+Two things only CI could reveal, kept here because they matter:
+
+- `test/dom-shim.mjs` first crashed in CI: `globalThis.navigator` is getter-only on Node 22, so the
+  shim now sets globals with `defineProperty`. The views/imports tests passed immediately after.
+- The E2E signup test had been flaky since `1f08f7c` ("element was detached from the DOM"). Point
+  fixed in `js/register-sw.js`: `controllerchange` also fires on the very first visit (the new worker
+  claims the page on activate), so the page reloaded itself a moment after loading and wiped the
+  half-filled form. It now reloads only when a worker was already controlling the page (an update).
+
+The demo screenshot route (`?demo=1`) still has no verified live preview: `publish_preview` fails with
+`A file could not be uploaded (HTTP 403)`, so nothing on-screen has been visually confirmed.
 
 ## Known open items, deliberately not touched
 - Mobile navigation shows five destinations plus “More”, with 9.5px labels.
