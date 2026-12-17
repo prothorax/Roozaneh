@@ -54,7 +54,15 @@ jobs:
           echo "بررسی‌شده: $count فایل"
 
       - name: بررسی نحوی اسکریپت نصب
-        run: bash -n deploy/install.sh
+        run: |
+          bash -n deploy/install.sh
+          # اجرای واقعی تا بخش ریشه: راهنما باید بدون خطا چاپ شود
+          out="$(bash deploy/install.sh --help)"
+          case "$out" in
+            *"--admin-password"*) ;;
+            *) echo "::error::راهنمای نصب کامل نیست"; exit 1 ;;
+          esac
+          echo "راهنمای نصب درست است"
 
       - name: بررسی ساختار منیفست
         run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8')); JSON.parse(require('fs').readFileSync('package.json','utf8')); console.log('ok')"

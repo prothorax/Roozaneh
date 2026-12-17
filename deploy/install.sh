@@ -1,29 +1,39 @@
 #!/usr/bin/env bash
-# روزانه — نصب‌کنندهٔ خودکار برای سرور لینوکس (ابرآروان، Ubuntu/Debian)
+# روزانه — نصب‌کنندهٔ خودکار برای سرور لینوکس (Ubuntu/Debian)
 #
-# نصب با یک فرمان:
+# ساده‌ترین حالت، فقط این:
 #   curl -fsSL https://raw.githubusercontent.com/prothorax/Roozaneh/main/deploy/install.sh | sudo bash
 #
-# با دامنه و SSL خودکار:
-#   curl -fsSL .../install.sh | sudo bash -s -- --domain app.example.com --email you@example.com
+# نصب‌کننده چند سؤال کوتاه می‌پرسد (دامنه و حساب مدیر) و بقیه را خودش انجام می‌دهد.
+# اجرای دوباره = به‌روزرسانی؛ داده‌ها، رمز پایگاه‌داده و حساب مدیر حفظ می‌شوند.
+#
+# بدون پرسش (برای اسکریپت یا نصب خودکار):
+#   curl -fsSL .../install.sh | sudo bash -s -- --domain app.example.com --email you@example.com \
+#     --admin-email you@example.com --admin-password 'YourStrongPass!9' --yes
 #
 # از داخل پوشهٔ پروژه (بدون گیت‌هاب):
 #   sudo bash deploy/install.sh
-#
-# اجرای دوباره = به‌روزرسانی؛ داده‌ها و رمز پایگاه‌داده حفظ می‌شوند.
 
 set -Eeuo pipefail
-trap 'echo "× خطا در خط $LINENO — نصب متوقف شد." >&2' ERR
+
+on_error() {
+  printf '\n\033[1;31m× نصب متوقف شد (خط %s).\033[0m\n' "${1:-?}" >&2
+  printf '  اگر سرویس ساخته شده، لاگ را ببینید:\n    journalctl -u %s -n 80 --no-pager\n' "${SERVICE_NAME:-roozaneh}" >&2
+}
+trap 'on_error "$LINENO"' ERR
 
 APP_NAME="روزانه"
 APP_DIR="${APP_DIR:-/opt/roozaneh}"
 APP_USER="${APP_USER:-roozaneh}"
 SERVICE_NAME="${SERVICE_NAME:-roozaneh}"
-PORT="${PORT:-80}"
+PORT="${PORT:-}"
 DB_NAME="${DB_NAME:-roozaneh}"
 DB_USER="${DB_USER:-roozaneh}"
 DOMAIN="${DOMAIN:-}"
 EMAIL="${EMAIL:-}"
+ADMIN_EMAIL="${ADMIN_EMAIL:-}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
+ASSUME_YES="${ASSUME_YES:-0}"
 REPO_URL="${REPO_URL:-https://github.com/prothorax/Roozaneh.git}"
 BRANCH="${BRANCH:-main}"
 NODE_MAJOR="${NODE_MAJOR:-22}"
@@ -33,44 +43,56 @@ USE_EXTERNAL_DB="${USE_EXTERNAL_DB:-0}"
 DB_URL_OVERRIDE="${DB_URL_OVERRIDE:-}"
 
 ENV_FILE=""
+FIRST_INSTALL=1
+# گزینه‌های اصلی برای اجرای دوباره با sudo؛ حلقهٔ زیر $@ را مصرف می‌کند
+ORIGINAL_ARGS=("$@")
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[1;32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[1;33m!\033[0m %s\n' "$*"; }
+info() { printf '    %s\n' "$*"; }
 die()  { printf '\n\033[1;31m× %s\033[0m\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'HELP'
 نصب‌کنندهٔ روزانه
 
+بدون هیچ گزینه‌ای: نصب‌کننده سؤال‌های لازم را می‌پرسد.
+
 گزینه‌ها:
-  --domain <name>    دامنهٔ برنامه؛ nginx و گواهی HTTPS خودکار نصب می‌شود
-  --email <address>  ایمیل برای گواهی Let's Encrypt (پیش‌فرض: admin@<domain>)
-  --port <number>    پورت برنامه (پیش‌فرض ۸۰؛ با دامنه، ۸۰۸۰ پشت nginx)
-  --dir <path>       مسیر نصب (پیش‌فرض /opt/roozaneh)
-  --repo <url>       مخزن گیت (پیش‌فرض مخزن رسمی روزانه)
-  --branch <name>    شاخهٔ نصب (پیش‌فرض main)
-  --src <path>       نصب از پوشهٔ محلی به‌جای گیت‌هاب
-  --registry <url>   رجیستری npm دلخواه (برای شبکه‌های محدود)
-  --external-db --db-url <url>   استفاده از پایگاه‌دادهٔ بیرونی به‌جای PostgreSQL محلی
-  -h, --help         همین راهنما
+  --domain <name>       دامنهٔ برنامه؛ nginx و گواهی HTTPS خودکار راه می‌افتد
+  --email <address>     ایمیل گواهی Let's Encrypt (پیش‌فرض: admin@<domain>)
+  --admin-email <mail>  ایمیل حساب مدیر که هنگام نصب ساخته می‌شود
+  --admin-password <pw> رمز همان حساب (اگر ندهید، رمز قوی ساخته و چاپ می‌شود)
+  --port <number>       پورت داخلی برنامه (اگر آزاد نباشد، خودکار پیدا می‌شود)
+  --dir <path>          مسیر نصب (پیش‌فرض /opt/roozaneh)
+  --repo <url>          مخزن گیت (پیش‌فرض مخزن رسمی روزانه)
+  --branch <name>       شاخهٔ نصب (پیش‌فرض main)
+  --src <path>          نصب از پوشهٔ محلی به‌جای گیت‌هاب
+  --registry <url>      رجیستری npm دلخواه (برای شبکه‌های محدود)
+  --external-db --db-url <url>   پایگاه‌دادهٔ بیرونی به‌جای PostgreSQL محلی
+  -y, --yes             هیچ سؤالی نپرس؛ مقدارهای پیش‌فرض را بپذیر
+  -h, --help            همین راهنما
 HELP
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain)      DOMAIN="${2:-}"; shift 2 ;;
-    --email)       EMAIL="${2:-}"; shift 2 ;;
-    --port)        PORT="${2:-}"; shift 2 ;;
-    --dir)         APP_DIR="${2:-}"; shift 2 ;;
-    --repo)        REPO_URL="${2:-}"; shift 2 ;;
-    --branch)      BRANCH="${2:-}"; shift 2 ;;
-    --src)         SRC_DIR="${2:-}"; shift 2 ;;
-    --registry)    NPM_REGISTRY="${2:-}"; shift 2 ;;
-    --db-url)      DB_URL_OVERRIDE="${2:-}"; shift 2 ;;
-    --external-db) USE_EXTERNAL_DB="1"; shift ;;
-    -h|--help)     usage; exit 0 ;;
-    *)             die "گزینهٔ ناشناخته: $1 (با --help راهنما را ببینید)" ;;
+    --domain)         DOMAIN="${2:-}"; shift 2 ;;
+    --email)          EMAIL="${2:-}"; shift 2 ;;
+    --admin-email)    ADMIN_EMAIL="${2:-}"; shift 2 ;;
+    --admin-password) ADMIN_PASSWORD="${2:-}"; shift 2 ;;
+    --port)           PORT="${2:-}"; shift 2 ;;
+    --dir)            APP_DIR="${2:-}"; shift 2 ;;
+    --repo)           REPO_URL="${2:-}"; shift 2 ;;
+    --branch)         BRANCH="${2:-}"; shift 2 ;;
+    --src)            SRC_DIR="${2:-}"; shift 2 ;;
+    --registry)       NPM_REGISTRY="${2:-}"; shift 2 ;;
+    --db-url)         DB_URL_OVERRIDE="${2:-}"; shift 2 ;;
+    --external-db)    USE_EXTERNAL_DB="1"; shift ;;
+    -y|--yes)         ASSUME_YES="1"; shift ;;
+    -h|--help)        usage; exit 0 ;;
+    *)                die "گزینهٔ ناشناخته: $1 (با --help راهنما را ببینید)" ;;
   esac
 done
 
@@ -78,7 +100,8 @@ done
 
 if [ "$(id -u)" -ne 0 ]; then
   if [ -f "${BASH_SOURCE[0]:-}" ] && command -v sudo >/dev/null 2>&1; then
-    exec sudo -E bash "${BASH_SOURCE[0]}" "$@"
+    # آرایهٔ خالی با set -u باید بی‌خطر باز شود
+    exec sudo -E bash "${BASH_SOURCE[0]}" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
   fi
   die "این نصب‌کننده باید با root اجرا شود:  curl -fsSL <آدرس> | sudo bash"
 fi
@@ -89,20 +112,54 @@ if ! command -v apt-get >/dev/null 2>&1; then
   die "این نسخه برای Ubuntu/Debian نوشته شده است. روی سیستم‌های دیگر از Dockerfile استفاده کنید."
 fi
 
-if [ -n "$DOMAIN" ] && [ "$PORT" = "80" ]; then
-  PORT=8080
-fi
+# ---------- پرسش‌های کوتاه ----------
+#
+# با «curl | bash» ورودی استاندارد خودِ اسکریپت است، پس سؤال‌ها باید از /dev/tty خوانده شوند.
+# اگر ترمینالی نبود (اجرای خودکار)، مقدارهای داده‌شده یا پیش‌فرض‌ها پذیرفته می‌شوند.
 
-# اگر پورت انتخاب‌شده در اختیار برنامهٔ دیگری است، پیش از نصب هر چیزی روشن بگو
-preflight_port() {
-  command -v ss >/dev/null 2>&1 || return 0
-  ss -ltn "sport = :$PORT" 2>/dev/null | grep -q LISTEN || return 0
-  if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+TTY=""
+if { : <>/dev/tty; } 2>/dev/null; then TTY=/dev/tty; fi
+
+ask() {
+  # ask <نام متغیر> <متن> <مقدار پیش‌فرض>
+  local __var="$1" __prompt="$2" __default="${3:-}" __answer=""
+  local __current="${!__var:-}"
+  if [ -n "$__current" ]; then return 0; fi
+  if [ "$ASSUME_YES" = "1" ] || [ -z "$TTY" ]; then
+    printf -v "$__var" '%s' "$__default"
     return 0
   fi
-  die "پورت ${PORT} در اختیار برنامهٔ دیگری است. یا آن برنامه را متوقف کنید یا نصب را با --port 8080 اجرا کنید."
+  if [ -n "$__default" ]; then
+    printf '  %s [%s]: ' "$__prompt" "$__default" >&2
+  else
+    printf '  %s: ' "$__prompt" >&2
+  fi
+  IFS= read -r __answer <"$TTY" || __answer=""
+  [ -n "$__answer" ] || __answer="$__default"
+  printf -v "$__var" '%s' "$__answer"
 }
-preflight_port
+
+ask_secret() {
+  local __var="$1" __prompt="$2" __answer=""
+  local __current="${!__var:-}"
+  if [ -n "$__current" ]; then return 0; fi
+  if [ "$ASSUME_YES" = "1" ] || [ -z "$TTY" ]; then
+    printf -v "$__var" '%s' ""
+    return 0
+  fi
+  printf '  %s (خالی = رمز قوی خودکار): ' "$__prompt" >&2
+  IFS= read -rs __answer <"$TTY" || __answer=""
+  printf '\n' >&2
+  printf -v "$__var" '%s' "$__answer"
+}
+
+rand_hex() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 24
+  else
+    od -An -tx1 -N24 /dev/urandom | tr -d ' \n'
+  fi
+}
 
 server_ip() {
   local ip
@@ -111,11 +168,114 @@ server_ip() {
   printf '%s' "$ip"
 }
 
+# رمزی که قواعد سرور را رعایت کند: دست‌کم ۱۰ نویسه، حرف بزرگ و کوچک، عدد، نماد، بدون فاصله
+generate_password() {
+  local hex
+  hex="$(rand_hex | cut -c1-16)"
+  printf 'Rz%s!9k' "$hex"
+}
+
+password_problem() {
+  local value="$1"
+  local missing=""
+  [ ${#value} -ge 10 ] || missing="${missing} دست‌کم ۱۰ نویسه،"
+  case "$value" in *[a-z]*) ;; *) missing="${missing} حرف کوچک،" ;; esac
+  case "$value" in *[A-Z]*) ;; *) missing="${missing} حرف بزرگ،" ;; esac
+  case "$value" in *[0-9]*) ;; *) missing="${missing} عدد،" ;; esac
+  case "$value" in *[!A-Za-z0-9]*) ;; *) missing="${missing} نماد،" ;; esac
+  case "$value" in *[[:space:]]*) missing="${missing} بدون فاصله،" ;; esac
+  if [ -n "$missing" ]; then
+    printf 'رمز عبور قوی نیست؛ این موارد لازم است:%s' "$missing"
+    return 1
+  fi
+  return 0
+}
+
+# اگر برنامه از قبل نصب است، این اجرا یک به‌روزرسانی است
+if [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ] && [ -f "$APP_DIR/.env" ]; then
+  FIRST_INSTALL=0
+fi
+
+# مقدارهای قبلی باید حفظ شوند؛ وگرنه اجرای دوباره پورت را عوض می‌کند و دامنه را فراموش می‌کند.
+read_env_key() {
+  local key="$1" file="$APP_DIR/.env"
+  [ -f "$file" ] || return 0
+  grep -m1 "^${key}=" "$file" 2>/dev/null | cut -d= -f2- || true
+}
+
+if [ "$FIRST_INSTALL" = "0" ]; then
+  [ -n "$PORT" ] || PORT="$(read_env_key PORT)"
+  if [ -z "$DOMAIN" ]; then
+    # دامنه در تنظیمات nginx همین برنامه نوشته شده است
+    if [ -f "/etc/nginx/sites-available/${SERVICE_NAME}" ]; then
+      DOMAIN="$(awk '/server_name/ { print $2; exit }' "/etc/nginx/sites-available/${SERVICE_NAME}" | tr -d ';')"
+      [ "$DOMAIN" = "_" ] && DOMAIN=""
+    fi
+  fi
+  if [ -z "$EMAIL" ] && [ -n "$DOMAIN" ]; then
+    EMAIL="$(read_env_key CERTBOT_EMAIL)"
+  fi
+  [ -n "$ADMIN_EMAIL" ] || ADMIN_EMAIL="$(read_env_key INITIAL_ADMIN_EMAIL)"
+fi
+
+say "پیش از شروع"
+
+if [ "$FIRST_INSTALL" = "1" ]; then
+  info "این نصب تازه است. برنامه، پایگاه‌داده و سرویس خودکار ساخته می‌شوند."
+else
+  info "روزانه از قبل نصب است؛ کد و تنظیمات به‌روزرسانی می‌شوند و داده‌ها دست‌نخورده می‌مانند."
+fi
+
+# پورت ۸۰ معمولاً در اختیار وب‌سرور دیگری است. با دامنه، nginx باید همان را بگیرد.
+port_taken() {
+  local p="$1"
+  command -v ss >/dev/null 2>&1 || return 1
+  ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN
+}
+
+if [ -z "$PORT" ]; then
+  if [ -z "$DOMAIN" ]; then
+    PORT=8080
+    while port_taken "$PORT"; do PORT=$((PORT + 1)); done
+    info "برنامه مستقیم روی پورت ${PORT} اجرا می‌شود (پورت آزاد پیدا شد)."
+  else
+    PORT=8080
+  fi
+fi
+
+# اگر پورت در اختیار سرویس خودِ روزانه است، این وضعیت طبیعی است (به‌روزرسانی)
+port_ours() {
+  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null
+}
+
+if [ -n "$DOMAIN" ]; then
+  if [ "$PORT" = "80" ]; then PORT=8080; fi
+  if port_taken 80; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet nginx 2>/dev/null; then
+      info "nginx از قبل فعال است؛ تنظیمات روزانه کنار بقیهٔ سایت‌ها اضافه می‌شود."
+    else
+      die "پورت ۸۰ در اختیار برنامهٔ دیگری است (Apache یا سرویس دیگر).
+  یا آن را متوقف کنید، یا بدون دامنه نصب کنید تا روزانه روی پورت جدا اجرا شود."
+    fi
+  fi
+else
+  if port_taken "$PORT" && ! port_ours; then
+    die "پورت ${PORT} در اختیار برنامهٔ دیگری است. نصب را با --port 8090 اجرا کنید."
+  fi
+fi
+
+# پورت داخلی برنامه در هر حالت باید آزاد باشد (یا مال خودِ روزانه در به‌روزرسانی)
+if port_taken "$PORT" && ! port_ours; then
+  original="$PORT"
+  while port_taken "$PORT"; do PORT=$((PORT + 1)); done
+  warn "پورت ${original} آزاد نبود؛ پورت داخلی ${PORT} انتخاب شد."
+fi
+
 # ---------- بسته‌های پایه ----------
 
 say "آماده‌سازی بسته‌های پایه"
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates gnupg git sudo >/dev/null
+apt-get install -y -qq curl ca-certificates gnupg git sudo openssl >/dev/null
 ok "ابزارهای پایه آماده‌اند"
 
 # ---------- Node.js ----------
@@ -127,7 +287,8 @@ node_major() {
 
 if [ "$(node_major)" -lt 20 ]; then
   say "نصب Node.js ${NODE_MAJOR}"
-  curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/roozaneh-nodesource.sh
+  curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/roozaneh-nodesource.sh \
+    || die "دریافت نصب‌کنندهٔ Node.js ممکن نشد؛ اتصال اینترنت سرور را بررسی کنید."
   bash /tmp/roozaneh-nodesource.sh >/dev/null
   apt-get install -y -qq nodejs >/dev/null
   rm -f /tmp/roozaneh-nodesource.sh
@@ -150,15 +311,7 @@ fi
 mkdir -p "$APP_DIR"
 ENV_FILE="$APP_DIR/.env"
 
-# ---------- پایگاه‌دادهٔ محلی ----------
-
-rand_hex() {
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -hex 24
-  else
-    od -An -tx1 -N24 /dev/urandom | tr -d ' \n'
-  fi
-}
+# ---------- پایگاه‌داده ----------
 
 existing_db_url() {
   [ -f "$ENV_FILE" ] || return 0
@@ -200,8 +353,7 @@ else
     ok "PostgreSQL از قبل نصب است"
   fi
   systemctl enable --now postgresql >/dev/null 2>&1 || service postgresql start || die "راه‌اندازی PostgreSQL ممکن نشد."
-  # چند لحظه صبر تا سوکت آماده شود
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 30); do
     if sudo -u postgres psql -tAc 'select 1' >/dev/null 2>&1; then break; fi
     sleep 1
   done
@@ -298,13 +450,18 @@ set_env_key() {
 
 set_env_key NODE_ENV production "$ENV_FILE"
 set_env_key PORT "$PORT" "$ENV_FILE"
-# با دامنه، nginx پروکسی است و تنها همان معتبر است؛ بدون دامنه پورت مستقیم باز است و نباید به X-Forwarded-For اعتماد شود
 if [ -n "$DOMAIN" ]; then set_env_key TRUST_PROXY 1 "$ENV_FILE"; else set_env_key TRUST_PROXY 0 "$ENV_FILE"; fi
 set_env_key DATABASE_URL "$DB_URL" "$ENV_FILE"
 if [ "$USE_EXTERNAL_DB" = "1" ]; then
-  : # تنظیم SSL پایگاه‌دادهٔ بیرونی را به کار خودتان واگذار می‌کنیم
+  : # تنظیم SSL پایگاه‌دادهٔ بیرونی به کار خودتان واگذار می‌کنیم
 else
   set_env_key DATABASE_SSL disable "$ENV_FILE"
+fi
+if [ -n "${ADMIN_EMAIL:-}" ]; then
+  set_env_key INITIAL_ADMIN_EMAIL "$ADMIN_EMAIL" "$ENV_FILE"
+fi
+if [ -n "${EMAIL:-}" ] && [ -n "$DOMAIN" ]; then
+  set_env_key CERTBOT_EMAIL "$EMAIL" "$ENV_FILE"
 fi
 
 chown "$APP_USER:$APP_USER" "$ENV_FILE"
@@ -330,7 +487,7 @@ NODE_BIN="$(command -v node)"
 cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<UNIT
 [Unit]
 Description=${APP_NAME} — Roozaneh
-After=network-online.target
+After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
@@ -358,45 +515,100 @@ systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 systemctl restart "$SERVICE_NAME"
 ok "سرویس «$SERVICE_NAME» فعال و اجرا شد"
 
-# ---------- دیوار آتش ----------
-
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow 80/tcp >/dev/null 2>&1 || true
-  ufw allow 443/tcp >/dev/null 2>&1 || true
-  ok "پورت‌های ۸۰ و ۴۴۳ در ufw باز شدند"
-fi
-
 # ---------- بررسی سلامت ----------
 
 say "بررسی اجرای برنامه"
 health_ok=0
-for _ in $(seq 1 40); do
+for _ in $(seq 1 60); do
   if curl -fsS --max-time 3 "http://127.0.0.1:${PORT}/api/health" >/tmp/roozaneh-health.json 2>/dev/null; then
     health_ok=1
+    break
+  fi
+  if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet "$SERVICE_NAME"; then
     break
   fi
   sleep 1
 done
 
-if [ "$health_ok" = "1" ]; then
-  if grep -q '"db":true' /tmp/roozaneh-health.json; then
-    ok "برنامه اجرا شد و اتصال پایگاه‌داده برقرار است"
-  else
-    warn "برنامه اجرا شد اما اتصال پایگاه‌داده برقرار نیست؛ لاگ را ببینید: journalctl -u ${SERVICE_NAME} -n 50"
-  fi
+if [ "$health_ok" = "1" ] && grep -q '"db":true' /tmp/roozaneh-health.json; then
+  ok "برنامه اجرا شد و اتصال پایگاه‌داده برقرار است"
 else
-  warn "سلامت برنامه پاسخ نداد. لاگ را ببینید: journalctl -u ${SERVICE_NAME} -n 80 --no-pager"
+  printf '\n--- لاگ سرویس ---\n' >&2
+  journalctl -u "$SERVICE_NAME" -n 40 --no-pager >&2 || true
+  rm -f /tmp/roozaneh-health.json
+  die "برنامه سالم بالا نیامد. متن بالا را ببینید."
 fi
 rm -f /tmp/roozaneh-health.json
 
-# ---------- دامنه و SSL (اختیاری) ----------
+# ---------- حساب مدیر ----------
+#
+# اگر همین حالا ساخته نشود، اولین کسی که فرم ثبت‌نام را پر کند مدیر می‌شود؛
+# روی سرور عمومی این یک خطر واقعی است. پس مدیر را همین‌جا می‌سازیم.
+
+say "ساخت حساب مدیر"
+
+admin_count="$(sudo -u postgres psql -d "$DB_NAME" -tAc "select count(*) from users where role = 'admin'" 2>/dev/null | tr -d '[:space:]')"
+user_count="$(sudo -u postgres psql -d "$DB_NAME" -tAc 'select count(*) from users' 2>/dev/null | tr -d '[:space:]')"
+admin_count="${admin_count:-0}"
+user_count="${user_count:-0}"
+
+if [ "$admin_count" != "0" ]; then
+  ok "حساب مدیر از قبل وجود دارد؛ تغییر نکرد."
+  ADMIN_CREATED=0
+elif [ "$user_count" != "0" ]; then
+  warn "کاربرانی بدون نقش مدیر وجود دارند؛ حساب مدیر ساخته نشد. از بخش مدیریت یکی را مدیر کنید."
+  ADMIN_CREATED=0
+else
+  ask ADMIN_EMAIL "ایمیل حساب مدیر" ""
+  ask_secret ADMIN_PASSWORD "رمز حساب مدیر"
+
+  ADMIN_GENERATED=0
+  if [ -z "$ADMIN_EMAIL" ]; then
+    ADMIN_EMAIL="admin@$(server_ip | sed 's/[^0-9.]//g').nip.io"
+    warn "ایمیل مدیر داده نشد؛ مقدار موقت «${ADMIN_EMAIL}» گذاشته شد. بعداً در تنظیمات عوضش کنید."
+  fi
+  if [ -z "$ADMIN_PASSWORD" ]; then
+    ADMIN_PASSWORD="$(generate_password)"
+    ADMIN_GENERATED=1
+  fi
+  if ! problem="$(password_problem "$ADMIN_PASSWORD" 2>&1)"; then
+    die "${problem:-رمز عبور قوی نیست.}"
+  fi
+
+  # هش با همان کد خود برنامه ساخته می‌شود تا قالب scrypt دقیقاً یکی باشد
+  ADMIN_HASH="$(cd "$APP_DIR" && ADMIN_PASS_FOR_HASH="$ADMIN_PASSWORD" node --input-type=module -e "
+    import { hashPassword } from './server/security.js';
+    process.stdout.write(hashPassword(process.env.ADMIN_PASS_FOR_HASH));
+  ")" || die "ساخت هش رمز ممکن نشد."
+
+  sudo -u postgres psql -d "$DB_NAME" -v ON_ERROR_STOP=1 -q \
+    -v ident="$ADMIN_EMAIL" -v hash="$ADMIN_HASH" >/dev/null <<'SQL' || die "ساخت حساب مدیر در پایگاه‌داده ممکن نشد."
+insert into users (id, full_name, identifier, kind, role, active, password_hash, subscription)
+values (
+  'usr_' || substr(md5(random()::text || clock_timestamp()::text), 1, 16),
+  'مدیر',
+  lower(trim(:'ident')),
+  case when position('@' in :'ident') > 0 then 'email' else 'phone' end,
+  'admin',
+  true,
+  :'hash',
+  null
+);
+SQL
+
+  ADMIN_CREATED=1
+  ok "حساب مدیر ساخته شد: ${ADMIN_EMAIL}"
+fi
+
+# ---------- دامنه و SSL ----------
 
 if [ -n "$DOMAIN" ]; then
-  say "راه‌اندازی nginx و گواهی SSL برای $DOMAIN"
+  say "راه‌اندازی nginx و گواهی HTTPS برای $DOMAIN"
   [ -n "$EMAIL" ] || EMAIL="admin@${DOMAIN}"
   apt-get install -y -qq nginx certbot python3-certbot-nginx >/dev/null
 
-  cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<CONF
+  NGINX_CONF="/etc/nginx/sites-available/${SERVICE_NAME}"
+  cat > "$NGINX_CONF" <<CONF
 server {
     listen 80;
     listen [::]:80;
@@ -419,33 +631,63 @@ server {
 }
 CONF
 
-  ln -sf "/etc/nginx/sites-available/${SERVICE_NAME}" "/etc/nginx/sites-enabled/${SERVICE_NAME}"
-  if [ -L /etc/nginx/sites-enabled/default ]; then
-    rm -f /etc/nginx/sites-enabled/default
+  ln -sf "$NGINX_CONF" "/etc/nginx/sites-enabled/${SERVICE_NAME}"
+
+  # تنظیم پیش‌فرض nginx فقط اگر همان صفحهٔ خوش‌آمدگویی پیش‌فرض باشد کنار گذاشته می‌شود؛
+  # سایت دیگری که روی همین سرور اجرا می‌شود هرگز دست نمی‌خورد.
+  if [ -L /etc/nginx/sites-enabled/default ] || [ -f /etc/nginx/sites-enabled/default ]; then
+    if grep -qs 'Welcome to nginx' /etc/nginx/sites-enabled/default; then
+      rm -f /etc/nginx/sites-enabled/default
+      ok "صفحهٔ پیش‌فرض nginx کنار گذاشته شد"
+    else
+      warn "تنظیم /etc/nginx/sites-enabled/default دست نخورد چون سایت دیگری روی آن اجرا می‌شود."
+    fi
   fi
+
   if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx
     ok "nginx پیکربندی و بارگذاری شد"
   else
-    warn "پیکربندی nginx خطا داشت؛ ادامه می‌دهیم بدون آن"
+    nginx -t >&2 || true
+    die "پیکربندی nginx خطا داشت. تنظیم بالا را ببینید."
   fi
 
   if certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect >/dev/null 2>&1; then
     ok "گواهی HTTPS برای $DOMAIN نصب شد"
+    HTTPS_OK=1
   else
-    warn "گواهی HTTPS نصب نشد؛ مطمئن شوید DNS دامنه به IP سرور اشاره می‌کند، بعد دوباره اجرا کنید"
+    HTTPS_OK=0
+    warn "گواهی HTTPS نصب نشد. مطمئن شوید DNS دامنه به IP این سرور اشاره می‌کند، بعد اجرا کنید:
+    certbot --nginx -d ${DOMAIN}"
   fi
+else
+  HTTPS_OK=0
+fi
+
+# ---------- دیوار آتش ----------
+
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+  ufw allow 80/tcp >/dev/null 2>&1 || true
+  ufw allow 443/tcp >/dev/null 2>&1 || true
+  [ -n "$DOMAIN" ] || ufw allow "${PORT}/tcp" >/dev/null 2>&1 || true
+  ok "پورت‌های لازم در ufw باز شدند"
+elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+  firewall-cmd --permanent --add-service=http >/dev/null 2>&1 || true
+  firewall-cmd --permanent --add-service=https >/dev/null 2>&1 || true
+  [ -n "$DOMAIN" ] || firewall-cmd --permanent --add-port="${PORT}/tcp" >/dev/null 2>&1 || true
+  firewall-cmd --reload >/dev/null 2>&1 || true
+  ok "پورت‌های لازم در firewalld باز شدند"
 fi
 
 # ---------- گزارش پایانی ----------
 
 ip="$(server_ip)"
-if [ -n "$DOMAIN" ]; then
+if [ -n "$DOMAIN" ] && [ "${HTTPS_OK:-0}" = "1" ]; then
   url="https://${DOMAIN}"
-  alt="http://${ip}"
+elif [ -n "$DOMAIN" ]; then
+  url="http://${DOMAIN}"
 else
-  url="http://${ip}"
-  alt=""
+  url="http://${ip}:${PORT}"
 fi
 
 cat <<SUMMARY
@@ -454,23 +696,45 @@ $(printf '\033[1;32m')───────────────────�
   ${APP_NAME} نصب و اجرا شد
 ──────────────────────────────────────────────$(printf '\033[0m')
 
-  نشانی برنامه:   ${url}${alt:+   (یا ${alt})}
+  نشانی برنامه:   ${url}
   پوشهٔ نصب:       ${APP_DIR}
   تنظیمات:        ${ENV_FILE}   (دسترسی ۶۰۰)
-  سرویس:          ${SERVICE_NAME}
+  سرویس:          ${SERVICE_NAME}   (پورت داخلی ${PORT})
+SUMMARY
 
-  نخستین حسابی که در صفحهٔ ورود بسازید، مدیر برنامه می‌شود.
+if [ "${ADMIN_CREATED:-0}" = "1" ]; then
+  cat <<SUMMARY
 
-  لاگ زنده:       journalctl -u ${SERVICE_NAME} -f
-  وضعیت:          systemctl status ${SERVICE_NAME}
+  $(printf '\033[1;33m')حساب مدیر شما$(printf '\033[0m')
+    ایمیل: ${ADMIN_EMAIL}
+    رمز:   ${ADMIN_PASSWORD}
+  همین حالا یادداشتش کنید؛ دیگر نمایش داده نمی‌شود.
+SUMMARY
+  if [ "${ADMIN_GENERATED:-0}" = "1" ]; then
+    info "این رمز خودکار ساخته شد. بعد از ورود، از تنظیمات عوضش کنید."
+  fi
+else
+  cat <<SUMMARY
+
+  برای ورود، همان حساب مدیر قبلی را به کار ببرید.
+SUMMARY
+fi
+
+cat <<SUMMARY
+
+  لاگ زنده:        journalctl -u ${SERVICE_NAME} -f
+  وضعیت:           systemctl status ${SERVICE_NAME}
   راه‌اندازی مجدد:  systemctl restart ${SERVICE_NAME}
-  به‌روزرسانی:     همین فرمان نصب را دوباره اجرا کنید
-
-  نکته: اعلان‌های مرورگر (Web Push) فقط روی HTTPS کار می‌کنند؛
-  برای فعال‌کردنشان دامنه بدهید:  ... | sudo bash -s -- --domain app.example.com
+  به‌روزرسانی:      همین فرمان نصب را دوباره اجرا کنید
 
 SUMMARY
 
 if [ -z "$DOMAIN" ]; then
-  warn "بدون دامنه، برنامه روی http://${ip} بالا می‌آید و اعلان مرورگر کار نمی‌کند."
+  warn "بدون دامنه و HTTPS، اعلان‌های مرورگر (Web Push) کار نمی‌کنند."
+  info "برای فعال‌کردنشان، دامنه را به IP سرور وصل کنید و دوباره اجرا کنید:"
+  info "  curl -fsSL <آدرس نصب> | sudo bash -s -- --domain app.example.com --email you@example.com"
+fi
+
+if [ -n "$DOMAIN" ] && [ "${HTTPS_OK:-0}" != "1" ]; then
+  warn "برنامه روی http://${DOMAIN} در دسترس است ولی HTTPS برقرار نشد؛ اعلان مرورگر تا آن زمان کار نمی‌کند."
 fi
